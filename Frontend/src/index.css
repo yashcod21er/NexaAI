@@ -1,218 +1,111 @@
-/* NexaAI design foundation: tokens, reset and shared primitives. */
 :root {
-  color-scheme: dark;
+  --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+  --font-mono: 'JetBrains Mono', Consolas, Monaco, monospace;
 
-  --font-sans: 'IBM Plex Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
-  --font-mono: 'IBM Plex Mono', Consolas, Monaco, monospace;
-  --font-display: var(--font-sans);
+  /* ChatGPT Dark Theme Palette */
+  --bg-main: #212121;
+  --bg-sidebar: #171717;
+  --bg-sidebar-hover: #212121;
+  --bg-input: #2f2f2f;
+  --bg-user-msg: #2f2f2f;
+  --bg-modal: #282828;
+  --bg-item-active: #212121;
 
-  /* Surfaces */
-  --bg: #101214;
-  --surface: #16191c;
-  --raised: #1d2125;
-  --hover: #23282d;
+  /* Text Colors */
+  --text-primary: #ececec;
+  --text-secondary: #b4b4b4;
+  --text-tertiary: #8e8e8e;
+  --text-disabled: #676767;
 
-  /* Lines */
-  --line: #2a2f35;
-  --line-strong: #3b424a;
+  /* Borders & Accents */
+  --border-subtle: #2e2e2e;
+  --border-light: rgba(255, 255, 255, 0.1);
+  --accent-green: #10a37f;
+  --accent-blue: #3b82f6;
+  --accent-purple: #ab68ff;
 
-  /* Text */
-  --text: #e8eaed;
-  --text-2: #a9b0b8;
-  --text-3: #8a929b;
-
-  /* Accent: --accent for fills behind white text, --accent-text for text and icons */
-  --accent: #2f6fdf;
-  --accent-hover: #2763cc;
-  --accent-text: #82aef8;
-  --accent-soft: rgba(47, 111, 223, 0.16);
-
-  /* Status */
-  --danger: #f28b82;
-  --danger-soft: rgba(242, 139, 130, 0.12);
-  --success: #7bc99a;
-  --success-soft: rgba(123, 201, 154, 0.12);
-
-  /* Type scale */
-  --fs-xs: 0.75rem;
-  --fs-sm: 0.8125rem;
-  --fs-base: 0.9375rem;
-  --fs-lg: 1.125rem;
-  --fs-xl: 1.625rem;
-
-  /* Spacing */
-  --sp-1: 4px;
-  --sp-2: 8px;
-  --sp-3: 12px;
-  --sp-4: 16px;
-  --sp-5: 24px;
-  --sp-6: 32px;
-  --sp-7: 48px;
-
-  /* Three radii only; circles are for avatars */
-  --r-sm: 4px;
-  --r-md: 8px;
-  --r-lg: 12px;
-
-  --shadow-pop: 0 8px 24px rgba(0, 0, 0, 0.4);
-  --ease: 140ms ease-out;
-
-  --sidebar-width: 264px;
-  --chat-max-width: 740px;
-  --header-height: 52px;
-
-  /* Legacy names, kept until the old stylesheet is removed */
-  --bg-main: var(--bg);
-  --bg-sidebar: var(--surface);
-  --bg-sidebar-hover: var(--hover);
-  --bg-input: var(--raised);
-  --bg-user-msg: var(--raised);
-  --bg-modal: var(--surface);
-  --bg-item-active: var(--hover);
-  --text-primary: var(--text);
-  --text-secondary: var(--text-2);
-  --text-tertiary: var(--text-3);
-  --text-disabled: #676e76;
-  --border-subtle: var(--line);
-  --border-light: var(--line);
-  --accent-green: var(--accent);
-  --accent-blue: var(--accent);
-  --accent-purple: var(--accent);
+  /* Layout Constants */
+  --sidebar-width: 260px;
+  --chat-max-width: 768px;
 }
 
-* { margin: 0; padding: 0; box-sizing: border-box; }
+* {
+  margin: 0;
+  padding: 0;
+  box-sizing: border-box;
+}
 
 html, body {
   height: 100%;
   width: 100%;
-  background: var(--bg);
-  color: var(--text);
+  background-color: var(--bg-main);
+  color: var(--text-primary);
   font-family: var(--font-sans);
   font-size: 16px;
   line-height: 1.5;
   -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
   overflow: hidden;
 }
 
-#root { height: 100%; }
+/* Scrollbar matching ChatGPT */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
 
-.nx-app {
-  display: flex;
-  width: 100%;
-  height: 100vh;
-  height: 100dvh;
-  overflow: hidden;
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.15);
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(255, 255, 255, 0.28);
 }
 
 button {
-  font: inherit;
-  color: inherit;
-  background: transparent;
-  border: none;
+  font-family: inherit;
   cursor: pointer;
-}
-
-button:disabled { cursor: not-allowed; }
-
-input, textarea {
-  font: inherit;
-  color: inherit;
-  background: transparent;
   border: none;
+  background: transparent;
+  color: inherit;
   outline: none;
 }
 
-:focus-visible {
-  outline: 2px solid var(--accent-text);
-  outline-offset: 2px;
+input, textarea {
+  font-family: inherit;
+  border: none;
+  background: transparent;
+  color: inherit;
+  outline: none;
 }
 
-* { scrollbar-width: thin; scrollbar-color: var(--line-strong) transparent; }
-
-/* Shared buttons */
-.nx-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: var(--sp-2);
-  min-height: 36px;
-  padding: 0 var(--sp-4);
-  border: 1px solid transparent;
-  border-radius: var(--r-md);
-  font-size: var(--fs-sm);
-  font-weight: 500;
-  white-space: nowrap;
-  transition: background var(--ease), border-color var(--ease), color var(--ease);
-}
-.nx-btn:disabled { opacity: 0.5; }
-.nx-btn--primary { background: var(--accent); color: #fff; }
-.nx-btn--primary:hover:not(:disabled) { background: var(--accent-hover); }
-.nx-btn--secondary { border-color: var(--line-strong); }
-.nx-btn--secondary:hover:not(:disabled) { background: var(--hover); }
-.nx-btn--danger { border-color: var(--danger); color: var(--danger); }
-.nx-btn--danger:hover:not(:disabled) { background: var(--danger-soft); }
-
-.nx-icon-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  flex-shrink: 0;
-  width: 36px;
-  height: 36px;
-  border-radius: var(--r-md);
-  color: var(--text-2);
-  transition: background var(--ease), color var(--ease);
-}
-.nx-icon-btn:hover:not(:disabled) { background: var(--hover); color: var(--text); }
-.nx-icon-btn:disabled { opacity: 0.4; }
-
-.nx-avatar {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  flex-shrink: 0;
-  width: 30px;
-  height: 30px;
-  border-radius: 50%;
-  background: var(--hover);
-  border: 1px solid var(--line-strong);
-  font-size: var(--fs-xs);
-  font-weight: 600;
+/* Clean utility fade */
+@keyframes fadeIn {
+  from { opacity: 0; transform: translateY(4px); }
+  to { opacity: 1; transform: translateY(0); }
 }
 
-.nx-sr-only {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  overflow: hidden;
-  clip-path: inset(50%);
-  white-space: nowrap;
+.animate-fade-in {
+  animation: fadeIn 0.2s ease-out forwards;
 }
 
-@media (pointer: coarse) {
-  .nx-btn { min-height: 44px; }
-  .nx-icon-btn { width: 44px; height: 44px; }
+/* Typing cursor pulse */
+@keyframes blink {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0; }
 }
 
-/* Used by existing components */
-@keyframes fadeIn { from { opacity: 0; } to { opacity: 1; } }
-.animate-fade-in { animation: fadeIn 0.15s ease-out; }
-@keyframes blink { 50% { opacity: 0; } }
 .typing-cursor {
   display: inline-block;
-  width: 2px;
-  height: 1em;
-  margin-left: 2px;
-  background: var(--text-2);
-  vertical-align: text-bottom;
-  animation: blink 1s step-end infinite;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  *, *::before, *::after {
-    animation-duration: 0.01ms !important;
-    animation-iteration-count: 1 !important;
-    transition-duration: 0.01ms !important;
-    scroll-behavior: auto !important;
-  }
+  width: 8px;
+  height: 16px;
+  background-color: var(--text-primary);
+  margin-left: 4px;
+  vertical-align: middle;
+  animation: blink 0.8s infinite;
 }

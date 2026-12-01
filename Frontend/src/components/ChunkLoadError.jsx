@@ -1,5 +1,4 @@
 import { useEffect } from "react";
-import "../styles/settings.css";
 
 // Shown when a lazy-loaded screen cannot be fetched (offline, or a new deploy)
 export default function ChunkLoadError({ isOpen = true, onClose, onBack }) {
@@ -19,29 +18,29 @@ export default function ChunkLoadError({ isOpen = true, onClose, onBack }) {
   if (!isOpen) return null;
 
   return (
-    <div className="nx-overlay">
+    <div className="modal-backdrop">
       <div
-        className="nx-set-alert"
+        className="settings-modal-dialog" style={{ padding: 24 }}
         role="alertdialog"
         aria-modal="true"
-        aria-labelledby="nx-set-alert-title"
-        aria-describedby="nx-set-alert-text"
+        aria-labelledby="load-error-title"
+        aria-describedby="load-error-text"
       >
-        <h2 id="nx-set-alert-title" className="nx-set-title">
+        <h2 id="load-error-title">
           This screen didn’t load
         </h2>
-        <p id="nx-set-alert-text" className="nx-set-hint">
+        <p id="load-error-text">
           Check your connection, then reload the page.
         </p>
-        <div className="nx-set-actions">
+        <div style={{ display: "flex", gap: 8, marginTop: 16 }}>
           {close && (
-            <button type="button" className="nx-btn nx-btn--secondary" onClick={close}>
+            <button type="button" className="header-login-btn" onClick={close}>
               Close
             </button>
           )}
           <button
             type="button"
-            className="nx-btn nx-btn--primary"
+            className="header-signup-btn"
             onClick={() => window.location.reload()}
             autoFocus
           >

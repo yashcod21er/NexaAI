@@ -1,14 +1,13 @@
 # Render Blueprint. Reference: https://render.com/docs/blueprint-spec
-# After the first sync, follow "Deployment" in README.md.
+# One service: Express serves both the API and the built frontend, so they share an
+# address and need no CORS or API URL settings.
 services:
-  # Express API
   - type: web
-    name: nexaai-backend
+    name: nexaai
     runtime: node
     plan: free
     region: oregon
-    rootDir: Backend
-    buildCommand: npm ci --omit=dev
+    buildCommand: npm run build
     startCommand: npm start
     healthCheckPath: /api/health
     envVars:
@@ -18,7 +17,6 @@ services:
       - key: NODE_ENV
         value: production
       # sync: false values are prompted for when the Blueprint is first created.
-      # On an existing Blueprint, add new ones by hand in the service's Environment page.
       - key: GEMINI_API_KEY
         sync: false
       - key: MONGODB_URI
@@ -28,34 +26,4 @@ services:
       # Required in production. Generated once, then left unchanged on later syncs.
       - key: JWT_SECRET
         generateValue: true
-      # Public origin of the frontend, for example https://<frontend>.onrender.com
-      # (no trailing slash). Entered by hand rather than with fromService, because
-      # the frontend already references this service.
-      - key: CORS_ORIGIN
-        sync: false
-      # MONGODB_FALLBACK_URI is optional. If needed, add it in the Dashboard.
-
-  # Vite single-page app. Static sites use type: web and take no plan or region.
-  - type: web
-    name: nexaai-frontend
-    runtime: static
-    rootDir: Frontend
-    buildCommand: npm ci --include=dev && npm run build
-    staticPublishPath: dist
-    routes:
-      - type: rewrite
-        source: /*
-        destination: /index.html
-    envVars:
-      - key: NODE_VERSION
-        value: 24.22.1
-      # buildCommand installs dependencies, so skip Render's automatic install.
-      - key: SKIP_INSTALL_DEPS
-        value: "true"
-      # Full public URL (https://...) of the API. `property: host` would be the
-      # private-network hostname, which browsers cannot reach.
-      - key: VITE_API_URL
-        fromService:
-          type: web
-          name: nexaai-backend
-          envVarKey: RENDER_EXTERNAL_URL
+      # MONGODB_FALLBACK_URI and CORS_ORIGIN are optional. Add them in the Dashboard if needed.

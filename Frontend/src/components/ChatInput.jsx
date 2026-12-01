@@ -1,258 +1,197 @@
-import { useState, useRef, useEffect, useLayoutEffect, useImperativeHandle, useId } from "react";
+import { useState, useRef, useEffect } from "react";
+import { motion, AnimatePresence } from "framer-motion";
 import {
   ArrowUp,
   Paperclip,
+  Globe,
+  Brain,
+  Code2,
   X,
   FileText,
   FileCode,
   FileSpreadsheet,
   File,
-  Image as ImageIcon,
 } from "lucide-react";
 
-const MAX_FILE_MB = 25;
-const MAX_FILE_BYTES = MAX_FILE_MB * 1024 * 1024;
-// Server limits: 20 attachments per message, 50 MB request body
-const MAX_FILES = 20;
-const MAX_TOTAL_CHARS = 45 * 1024 * 1024;
-
-const ACCEPT =
-  "image/*,.pdf,.docx,.txt,.csv,.json,.js,.jsx,.ts,.tsx,.py,.html,.css,.md,.xml,.yaml,.yml,.c,.cpp,.h,.java,.sql";
-
-const CODE_EXTENSIONS = [
-  "js", "jsx", "ts", "tsx", "py", "html", "css", "c", "cpp", "h",
-  "java", "json", "xml", "yaml", "yml", "sql", "sh",
-];
-
-// Files read in the browser (truncated); other documents are parsed by the server
-const TEXT_EXTENSIONS = [
-  "txt", "md", "csv", "json", "js", "jsx", "ts", "tsx", "py",
-  "html", "css", "scss", "xml", "yaml", "yml", "c", "cpp", "h",
-  "java", "sql", "sh", "bat", "env", "log",
-];
-
+// Format bytes into clean human-readable size
 const formatFileSize = (bytes) => {
-  if (!bytes) return "";
+  if (!bytes) return "0 B";
   if (bytes < 1024) return bytes + " B";
   if (bytes < 1024 * 1024) return (bytes / 1024).toFixed(1) + " KB";
   return (bytes / (1024 * 1024)).toFixed(1) + " MB";
 };
 
-const fileExtension = (filename) => filename?.split(".").pop()?.toLowerCase() || "";
-
-const fileIcon = (file) => {
-  const props = { size: 18, "aria-hidden": true };
-  const ext = fileExtension(file.name);
-  if (file.isImage) return <ImageIcon {...props} />;
-  if (CODE_EXTENSIONS.includes(ext)) return <FileCode {...props} />;
-  if (["csv", "xlsx", "xls"].includes(ext)) return <FileSpreadsheet {...props} />;
-  if (["pdf", "txt", "md", "doc", "docx"].includes(ext)) return <FileText {...props} />;
-  return <File {...props} />;
-};
-
-// Icon or thumbnail, name and size of an attachment. Also used in sent messages.
-export function FileInfo({ file, showThumb = false }) {
-  const size = formatFileSize(file.size);
-  return (
-    <span className="nx-input-file">
-      <span className="nx-input-file-icon">
-        {showThumb && file.isImage && file.dataUrl ? (
-          <img src={file.dataUrl} alt="" />
-        ) : (
-          fileIcon(file)
-        )}
-      </span>
-      <span className="nx-input-file-text">
-        <span className="nx-input-file-name" title={file.name}>
-          {file.name || "File"}
-        </span>
-        {size && <span className="nx-input-file-size">{size}</span>}
-      </span>
-    </span>
-  );
-}
-
-const readFile = (file, method) =>
-  new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(reader.result || "");
-    reader.onerror = () => reject(reader.error);
-    reader[method](file);
-  });
-
-// Client-side image compression: scales down to maxDim and re-encodes as JPEG
-const compressImage = async (file, maxDim = 1200, quality = 0.82) => {
-  const original = await readFile(file, "readAsDataURL");
-  return new Promise((resolve) => {
-    const img = new Image();
-    img.onload = () => {
-      const scale = Math.min(1, maxDim / Math.max(img.width, img.height));
-      const width = Math.round(img.width * scale);
-      const height = Math.round(img.height * scale);
-      if (!width || !height) {
-        resolve(original); // SVG without a size
-        return;
-      }
-      const canvas = document.createElement("canvas");
-      canvas.width = width;
-      canvas.height = height;
-      const ctx = canvas.getContext("2d");
-      // JPEG has no transparency: without this, transparent areas turn black
-      ctx.fillStyle = "white";
-      ctx.fillRect(0, 0, width, height);
-      ctx.drawImage(img, 0, 0, width, height);
-      resolve(canvas.toDataURL("image/jpeg", quality));
-    };
-    img.onerror = () => resolve(original);
-    img.src = original;
-  });
-};
-
-const readTextFile = async (file, maxChars = 30000) => {
-  if (!TEXT_EXTENSIONS.includes(fileExtension(file.name)) && !file.type.startsWith("text/")) {
-    // The server replaces this with the document's text if it can parse it
-    return `[Attached Document: ${file.name} (${formatFileSize(file.size)})]`;
+// Choose appropriate Lucide icon by file extension
+const getFileIcon = (filename) => {
+  const ext = filename?.split(".").pop()?.toLowerCase() || "";
+  if (["js", "jsx", "ts", "tsx", "py", "html", "css", "c", "cpp", "java", "json", "sql", "sh"].includes(ext)) {
+    return <FileCode size={18} className="attachment-icon-code" />;
   }
-  const content = await readFile(file, "readAsText");
-  return content.length > maxChars
-    ? content.slice(0, maxChars) + `\n\n...[Truncated: file exceeds ${maxChars} characters]`
-    : content;
+  if (["csv", "xlsx", "xls"].includes(ext)) {
+    return <FileSpreadsheet size={18} className="attachment-icon-sheet" />;
+  }
+  if (["pdf", "txt", "md", "doc", "docx"].includes(ext)) {
+    return <FileText size={18} className="attachment-icon-text" />;
+  }
+  return <File size={18} className="attachment-icon-file" />;
 };
 
-const toAttachment = async (file) => {
-  const isImage = file.type.startsWith("image/");
-  const base = {
-    id: `att_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`,
-    name: file.name,
-    size: file.size,
-    type: file.type || "application/octet-stream",
-    isImage,
-  };
-  if (isImage) return { ...base, dataUrl: await compressImage(file) };
-  const [textContent, dataUrl] = await Promise.all([
-    readTextFile(file),
-    readFile(file, "readAsDataURL"),
-  ]);
-  return { ...base, textContent, dataUrl };
+// Fast client-side image compression: converts multi-megabyte images to crisp, lightweight 1200px WebP/JPEG
+const compressImage = (file, maxDim = 1200, quality = 0.82) => {
+  return new Promise((resolve) => {
+    const reader = new FileReader();
+    reader.onload = (e) => {
+      const img = new Image();
+      img.onload = () => {
+        let { width, height } = img;
+        if (width > maxDim || height > maxDim) {
+          if (width > height) {
+            height = Math.round((height * maxDim) / width);
+            width = maxDim;
+          } else {
+            width = Math.round((width * maxDim) / height);
+            height = maxDim;
+          }
+        }
+        const canvas = document.createElement("canvas");
+        canvas.width = width;
+        canvas.height = height;
+        const ctx = canvas.getContext("2d");
+        ctx.drawImage(img, 0, 0, width, height);
+        resolve(canvas.toDataURL("image/jpeg", quality));
+      };
+      img.onerror = () => resolve(e.target.result);
+      img.src = e.target.result;
+    };
+    reader.onerror = () => resolve("");
+    reader.readAsDataURL(file);
+  });
 };
 
-const encodedLength = (att) => (att.dataUrl?.length || 0) + (att.textContent?.length || 0);
+// Clean text file reader with safety truncation
+const readTextFile = (file, maxChars = 30000) => {
+  return new Promise((resolve) => {
+    const ext = file.name?.split(".").pop()?.toLowerCase() || "";
+    const textExtensions = [
+      "txt", "md", "csv", "json", "js", "jsx", "ts", "tsx", "py",
+      "html", "css", "scss", "xml", "yaml", "yml", "c", "cpp", "h",
+      "java", "sql", "sh", "bat", "env", "log"
+    ];
 
-const hasFiles = (e) => Array.from(e.dataTransfer?.types || []).includes("Files");
+    if (!textExtensions.includes(ext) && !file.type.startsWith("text/")) {
+      resolve(`[Attached Document: ${file.name} (${formatFileSize(file.size)})]`);
+      return;
+    }
 
-export default function ChatInput({ ref, onSendMessage, isLoading, isHome = false }) {
+    const reader = new FileReader();
+    reader.onload = (e) => {
+      let content = typeof e.target.result === "string" ? e.target.result : "";
+      if (content.length > maxChars) {
+        content = content.slice(0, maxChars) + `\n\n...[Truncated: file exceeds ${maxChars} characters]`;
+      }
+      resolve(content);
+    };
+    reader.onerror = () => resolve("");
+    reader.readAsText(file);
+  });
+};
+
+export default function ChatInput({
+  onSendMessage,
+  isLoading,
+  isHomeCenter = false,
+  placeholder,
+}) {
   const [input, setInput] = useState("");
   const [attachments, setAttachments] = useState([]);
   const [isDragging, setIsDragging] = useState(false);
-  const [pendingBatches, setPendingBatches] = useState(0);
-  const [errors, setErrors] = useState([]);
+  const [isProcessing, setIsProcessing] = useState(false);
+  const [webSearchActive, setWebSearchActive] = useState(false);
+  const [deepReasonActive, setDeepReasonActive] = useState(false);
+  const [codeModeActive, setCodeModeActive] = useState(false);
 
-  const formRef = useRef(null);
   const textareaRef = useRef(null);
   const fileInputRef = useRef(null);
   const dragCounterRef = useRef(0);
-  const attachmentsRef = useRef([]); // Always current, for limits across concurrent batches
-  const lastFillRef = useRef("");
-  const fieldId = useId();
 
-  const isProcessing = pendingBatches > 0;
-
-  const updateAttachments = (next) => {
-    attachmentsRef.current = next;
-    setAttachments(next);
-  };
-
-  // Auto-resize; CSS caps the height
-  useLayoutEffect(() => {
-    const field = textareaRef.current;
-    field.style.height = "auto";
-    field.style.height = `${field.scrollHeight}px`;
-  }, [input, isHome]);
-
-  // Focus on the empty screen, unless that would open an on-screen keyboard or leave a dialog
+  // Auto-resize textarea
   useEffect(() => {
-    if (!isHome || window.matchMedia("(pointer: coarse)").matches) return;
-    if (document.activeElement?.closest('[aria-modal="true"], [role="dialog"], dialog')) return;
-    textareaRef.current?.focus({ preventScroll: true });
-  }, [isHome]);
-
-  // The disabled textarea loses focus while a reply loads: give it back afterwards,
-  // unless the user has moved on to something else in the meantime
-  useEffect(() => {
-    if (!isLoading) return;
-    const form = formRef.current;
-    const field = textareaRef.current;
-    let movedOn = window.matchMedia("(pointer: coarse)").matches;
-    const handlePointerDown = (e) => {
-      if (!form.contains(e.target)) movedOn = true;
-    };
-    document.addEventListener("pointerdown", handlePointerDown);
-    return () => {
-      document.removeEventListener("pointerdown", handlePointerDown);
-      const active = document.activeElement;
-      const isFree = !active || active === document.body || form.contains(active);
-      if (!movedOn && isFree) field.focus({ preventScroll: true });
-    };
-  }, [isLoading]);
-
-  // Lets a starter prompt fill the composer; anything already typed is kept after it
-  useImperativeHandle(ref, () => ({
-    fill(text) {
-      const isReplacing = lastFillRef.current && input.startsWith(lastFillRef.current);
-      const draft = (isReplacing ? input.slice(lastFillRef.current.length) : input).trimStart();
-      const separator = draft && !/\s$/.test(text) ? "\n\n" : "";
-      lastFillRef.current = text;
-      setInput(text + separator + draft);
-      textareaRef.current?.focus();
-    },
-  }));
-
-  const processFiles = async (fileList) => {
-    const files = Array.from(fileList || []);
-    if (files.length === 0) return;
-
-    const problems = [];
-    setErrors([]);
-    setPendingBatches((n) => n + 1);
-
-    const items = await Promise.all(
-      files.map(async (file) => {
-        if (file.size > MAX_FILE_BYTES) {
-          problems.push(`${file.name} is larger than ${MAX_FILE_MB} MB and was not added.`);
-          return null;
-        }
-        if (file.size === 0) {
-          problems.push(`${file.name} is empty and was not added.`);
-          return null;
-        }
-        try {
-          return await toAttachment(file);
-        } catch (err) {
-          console.error("Error processing file:", err);
-          problems.push(`${file.name} could not be read.`);
-          return null;
-        }
-      })
-    );
-
-    const next = [...attachmentsRef.current];
-    let total = next.reduce((sum, att) => sum + encodedLength(att), 0);
-    let isOverCount = false;
-    for (const item of items.filter(Boolean)) {
-      if (next.length >= MAX_FILES) {
-        isOverCount = true;
-      } else if (total + encodedLength(item) > MAX_TOTAL_CHARS) {
-        problems.push(`${item.name} was not added. The files are too large to send together.`);
-      } else {
-        total += encodedLength(item);
-        next.push(item);
-      }
+    if (textareaRef.current) {
+      textareaRef.current.style.height = "auto";
+      const maxHeight = isHomeCenter ? 240 : 200;
+      textareaRef.current.style.height = `${Math.min(textareaRef.current.scrollHeight, maxHeight)}px`;
     }
-    if (isOverCount) problems.push(`You can attach up to ${MAX_FILES} files to a message.`);
+  }, [input, isHomeCenter]);
 
-    updateAttachments(next);
-    if (problems.length > 0) setErrors((prev) => [...prev, ...problems]);
-    setPendingBatches((n) => n - 1);
+  // Focus textarea when on home screen
+  useEffect(() => {
+    if (isHomeCenter && textareaRef.current) {
+      textareaRef.current.focus();
+    }
+  }, [isHomeCenter]);
+
+// Read any file as base64 dataUrl
+const readFileAsDataUrl = (file) => {
+  return new Promise((resolve) => {
+    const reader = new FileReader();
+    reader.onload = (e) => resolve(e.target.result || "");
+    reader.onerror = () => resolve("");
+    reader.readAsDataURL(file);
+  });
+};
+
+  // Smooth, batched file processing with compression & instant feedback
+  const processFiles = async (fileList) => {
+    if (!fileList || fileList.length === 0) return;
+    const filesArray = Array.from(fileList);
+    setIsProcessing(true);
+
+    try {
+      const processedItems = await Promise.all(
+        filesArray.map(async (file) => {
+          if (file.size > 25 * 1024 * 1024) {
+            alert(`File "${file.name}" exceeds the 25MB limit.`);
+            return null;
+          }
+
+          const isImage = file.type.startsWith("image/");
+          if (isImage) {
+            const dataUrl = await compressImage(file);
+            return {
+              id: `att_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`,
+              name: file.name,
+              size: file.size,
+              type: file.type,
+              isImage: true,
+              dataUrl,
+            };
+          } else {
+            const [textContent, dataUrl] = await Promise.all([
+              readTextFile(file),
+              readFileAsDataUrl(file),
+            ]);
+            return {
+              id: `att_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`,
+              name: file.name,
+              size: file.size,
+              type: file.type || "application/octet-stream",
+              isImage: false,
+              textContent,
+              dataUrl,
+            };
+          }
+        })
+      );
+
+      const validItems = processedItems.filter(Boolean);
+      if (validItems.length > 0) {
+        setAttachments((prev) => [...prev, ...validItems]);
+      }
+    } catch (err) {
+      console.error("Error processing files:", err);
+    } finally {
+      setIsProcessing(false);
+    }
   };
 
   const handleFileSelect = (e) => {
@@ -261,43 +200,56 @@ export default function ChatInput({ ref, onSendMessage, isLoading, isHome = fals
   };
 
   const removeAttachment = (id) => {
-    updateAttachments(attachmentsRef.current.filter((a) => a.id !== id));
-    setErrors([]);
-    textareaRef.current?.focus();
+    setAttachments((prev) => prev.filter((a) => a.id !== id));
   };
 
-  // Drag and drop of files; dragged text keeps the browser's default behaviour
+  // Flicker-free drag-and-drop
   const handleDragEnter = (e) => {
-    if (!hasFiles(e)) return;
     e.preventDefault();
+    e.stopPropagation();
     dragCounterRef.current += 1;
-    setIsDragging(true);
+    if (e.dataTransfer?.items && e.dataTransfer.items.length > 0) {
+      setIsDragging(true);
+    }
   };
 
   const handleDragOver = (e) => {
-    if (hasFiles(e)) e.preventDefault();
+    e.preventDefault();
+    e.stopPropagation();
   };
 
   const handleDragLeave = (e) => {
-    if (!hasFiles(e)) return;
-    dragCounterRef.current = Math.max(0, dragCounterRef.current - 1);
-    if (dragCounterRef.current === 0) setIsDragging(false);
+    e.preventDefault();
+    e.stopPropagation();
+    dragCounterRef.current -= 1;
+    if (dragCounterRef.current <= 0) {
+      dragCounterRef.current = 0;
+      setIsDragging(false);
+    }
   };
 
   const handleDrop = (e) => {
-    if (!hasFiles(e)) return;
     e.preventDefault();
+    e.stopPropagation();
     dragCounterRef.current = 0;
     setIsDragging(false);
-    processFiles(e.dataTransfer.files);
+    if (e.dataTransfer?.files?.length > 0) {
+      processFiles(e.dataTransfer.files);
+    }
   };
 
-  // Pasted screenshots and copied files
+  // Robust paste handler for screenshots and copied files
   const handlePaste = (e) => {
-    const files = Array.from(e.clipboardData?.items || [])
-      .filter((item) => item.kind === "file")
-      .map((item) => item.getAsFile())
-      .filter(Boolean);
+    const items = e.clipboardData?.items;
+    if (!items) return;
+
+    const files = [];
+    for (let i = 0; i < items.length; i++) {
+      if (items[i].kind === "file") {
+        const file = items[i].getAsFile();
+        if (file) files.push(file);
+      }
+    }
 
     if (files.length > 0) {
       e.preventDefault();
@@ -305,135 +257,227 @@ export default function ChatInput({ ref, onSendMessage, isLoading, isHome = fals
     }
   };
 
-  const canSend =
-    (input.trim().length > 0 || attachments.length > 0) && !isLoading && !isProcessing;
+  const hasText = input.trim().length > 0;
+  const canSend = (hasText || attachments.length > 0) && !isLoading && !isProcessing;
 
   const handleSubmit = (e) => {
     e?.preventDefault();
     if (!canSend) return;
-    onSendMessage(input.trim(), attachments);
+
+    let prefixes = [];
+    if (webSearchActive) prefixes.push("[Web Search]");
+    if (deepReasonActive) prefixes.push("[Deep Reasoning]");
+    if (codeModeActive) prefixes.push("[Code Mode]");
+
+    const messageToSend = prefixes.length > 0
+      ? `${prefixes.join(" ")} ${input.trim()}`
+      : input.trim();
+
+    onSendMessage(messageToSend, attachments);
     setInput("");
-    updateAttachments([]);
-    setErrors([]);
-    lastFillRef.current = "";
+    setAttachments([]);
+    if (textareaRef.current) {
+      textareaRef.current.style.height = "auto";
+    }
   };
 
   const handleKeyDown = (e) => {
-    // 229: Safari reports the Enter that ends an IME composition this way
-    if (e.nativeEvent.isComposing || e.keyCode === 229) return;
     if (e.key === "Enter" && !e.shiftKey) {
       e.preventDefault();
       handleSubmit();
     }
   };
 
-  let placeholder = isHome ? "Ask a question or attach a file" : "Write a message";
-  if (attachments.length > 0) placeholder = "Add a question about the attached files";
-
-  let status = "";
-  if (isDragging) status = "Drop files to attach them";
-  else if (isProcessing) status = "Preparing files";
+  const defaultPlaceholder = isHomeCenter
+    ? "Ask anything, write code, or explore ideas..."
+    : "Message NexaAI...";
 
   return (
-    <form
-      ref={formRef}
-      className={`nx-input${isHome ? " nx-input--home" : ""}${isDragging ? " nx-input--drag" : ""}`}
-      onSubmit={handleSubmit}
-      onDragEnter={handleDragEnter}
-      onDragOver={handleDragOver}
-      onDragLeave={handleDragLeave}
-      onDrop={handleDrop}
-    >
-      {errors.length > 0 && (
-        <div className="nx-input-errors" role="alert">
-          <ul>
-            {errors.map((error, idx) => (
-              <li key={idx}>{error}</li>
-            ))}
-          </ul>
-          <button
-            type="button"
-            className="nx-icon-btn"
-            onClick={() => {
-              setErrors([]);
-              textareaRef.current?.focus();
-            }}
-            title="Dismiss"
-            aria-label="Dismiss"
-          >
-            <X size={16} aria-hidden="true" />
-          </button>
-        </div>
-      )}
-
-      {attachments.length > 0 && (
-        <ul className="nx-input-tray" aria-label="Attached files">
-          {attachments.map((att) => (
-            <li key={att.id} className="nx-input-chip">
-              <FileInfo file={att} showThumb />
-              <button
-                type="button"
-                className="nx-icon-btn"
-                onClick={() => removeAttachment(att.id)}
-                title="Remove"
-                aria-label={`Remove ${att.name}`}
-              >
-                <X size={16} aria-hidden="true" />
-              </button>
-            </li>
-          ))}
-        </ul>
-      )}
-
-      <div className="nx-input-status" role="status">
-        {status}
-      </div>
-
-      <div className="nx-input-row">
-        <label htmlFor={fieldId} className="nx-sr-only">
-          Message
-        </label>
-        <textarea
-          ref={textareaRef}
-          id={fieldId}
-          className="nx-input-field"
-          rows={1}
-          value={input}
-          onChange={(e) => setInput(e.target.value)}
-          onKeyDown={handleKeyDown}
-          onPaste={handlePaste}
-          placeholder={placeholder}
-          disabled={isLoading}
-        />
-
+    <div className={isHomeCenter ? "home-center-input-wrapper" : "chatgpt-input-wrapper"}>
+      <motion.div
+        className={`chatgpt-input-capsule ${isHomeCenter ? "home-center-capsule" : ""} ${isDragging ? "drag-over" : ""}`}
+        onDragEnter={handleDragEnter}
+        onDragOver={handleDragOver}
+        onDragLeave={handleDragLeave}
+        onDrop={handleDrop}
+        initial={false}
+        animate={{ y: 0, opacity: 1 }}
+      >
+        {/* Hidden Native File Input */}
         <input
           ref={fileInputRef}
           type="file"
           multiple
-          hidden
-          accept={ACCEPT}
+          accept="image/*,.pdf,.txt,.csv,.json,.js,.jsx,.ts,.tsx,.py,.html,.css,.md,.xml,.yaml,.yml,.c,.cpp,.h,.java,.sql"
+          style={{ display: "none" }}
           onChange={handleFileSelect}
         />
-        <button
-          type="button"
-          className="nx-icon-btn"
-          onClick={() => fileInputRef.current?.click()}
-          title="Attach files"
-          aria-label="Attach files"
-        >
-          <Paperclip size={18} aria-hidden="true" />
-        </button>
 
-        <button
-          type="submit"
-          className="nx-btn nx-btn--primary nx-input-send"
-          disabled={!canSend}
-          title="Send message"
-          aria-label="Send message"
-        >
-          <ArrowUp size={18} aria-hidden="true" />
-        </button>
-      </div>
-    </form>
+        {/* Attachment Previews Tray */}
+        <AnimatePresence>
+          {(attachments.length > 0 || isProcessing) && (
+            <motion.div
+              className="input-attachments-tray"
+              initial={{ opacity: 0, height: 0, marginBottom: 0 }}
+              animate={{ opacity: 1, height: "auto", marginBottom: 10 }}
+              exit={{ opacity: 0, height: 0, marginBottom: 0 }}
+              transition={{ duration: 0.18 }}
+            >
+              {attachments.map((att) => (
+                <motion.div
+                  key={att.id}
+                  className="attachment-preview-card"
+                  initial={{ scale: 0.88, opacity: 0 }}
+                  animate={{ scale: 1, opacity: 1 }}
+                  exit={{ scale: 0.88, opacity: 0 }}
+                  transition={{ duration: 0.15 }}
+                >
+                  {att.isImage ? (
+                    <div className="attachment-thumb-wrap">
+                      <img src={att.dataUrl} alt={att.name} className="attachment-thumb" />
+                    </div>
+                  ) : (
+                    <div className="attachment-icon-wrap">
+                      {getFileIcon(att.name)}
+                    </div>
+                  )}
+
+                  <div className="attachment-meta">
+                    <span className="attachment-filename" title={att.name}>
+                      {att.name}
+                    </span>
+                    <span className="attachment-filesize">
+                      {formatFileSize(att.size)}
+                    </span>
+                  </div>
+
+                  <button
+                    type="button"
+                    className="attachment-remove-btn"
+                    onClick={() => removeAttachment(att.id)}
+                    title="Remove file"
+                  >
+                    <X size={12} />
+                  </button>
+                </motion.div>
+              ))}
+
+              {isProcessing && (
+                <div className="attachment-loading-card">
+                  <div className="attachment-loading-spinner" />
+                  <span className="attachment-loading-text">Optimizing...</span>
+                </div>
+              )}
+            </motion.div>
+          )}
+        </AnimatePresence>
+
+        {/* Text Input Area */}
+        <textarea
+          ref={textareaRef}
+          rows={isHomeCenter ? 2 : 1}
+          value={input}
+          onChange={(e) => setInput(e.target.value)}
+          onKeyDown={handleKeyDown}
+          onPaste={handlePaste}
+          placeholder={
+            placeholder ||
+            (attachments.length > 0
+              ? "Ask a question about attached files..."
+              : defaultPlaceholder)
+          }
+          disabled={isLoading}
+          className={`chatgpt-textarea ${isHomeCenter ? "home-textarea" : ""}`}
+        />
+
+        {/* Toolbar Below Textarea */}
+        <div className="input-bottom-toolbar">
+          <div className="toolbar-left-tools">
+            {/* Attach button */}
+            <motion.button
+              type="button"
+              className={`capsule-circle-btn ${attachments.length > 0 ? "has-attachments" : ""}`}
+              title="Attach files, images, or documents"
+              whileHover={{ scale: 1.06 }}
+              whileTap={{ scale: 0.94 }}
+              onClick={() => {
+                if (fileInputRef.current) {
+                  fileInputRef.current.value = "";
+                  fileInputRef.current.click();
+                }
+              }}
+            >
+              <Paperclip size={16} />
+              {attachments.length > 0 && (
+                <span className="attachment-count-badge">{attachments.length}</span>
+              )}
+            </motion.button>
+
+            {/* Web Search Tool */}
+            <motion.button
+              type="button"
+              className={`capsule-tool-pill ${webSearchActive ? "active search" : ""}`}
+              title={webSearchActive ? "Web search enabled" : "Enable web search"}
+              onClick={() => setWebSearchActive(!webSearchActive)}
+              whileHover={{ scale: 1.04 }}
+              whileTap={{ scale: 0.96 }}
+            >
+              <Globe size={15} />
+              <span className="tool-pill-label">Search</span>
+            </motion.button>
+
+            {/* Deep Reasoning Tool */}
+            <motion.button
+              type="button"
+              className={`capsule-tool-pill ${deepReasonActive ? "active reason" : ""}`}
+              title={deepReasonActive ? "Deep reasoning enabled" : "Enable deep reasoning"}
+              onClick={() => setDeepReasonActive(!deepReasonActive)}
+              whileHover={{ scale: 1.04 }}
+              whileTap={{ scale: 0.96 }}
+            >
+              <Brain size={15} />
+              <span className="tool-pill-label">Reason</span>
+            </motion.button>
+
+            {/* Code Mode Tool */}
+            <motion.button
+              type="button"
+              className={`capsule-tool-pill ${codeModeActive ? "active code" : ""}`}
+              title={codeModeActive ? "Code mode enabled" : "Enable code mode"}
+              onClick={() => setCodeModeActive(!codeModeActive)}
+              whileHover={{ scale: 1.04 }}
+              whileTap={{ scale: 0.96 }}
+            >
+              <Code2 size={15} />
+              <span className="tool-pill-label">Code</span>
+            </motion.button>
+          </div>
+
+          <div className="toolbar-right-tools">
+            <motion.button
+              type="button"
+              className={`chatgpt-send-btn ${canSend ? "active" : ""}`}
+              onClick={handleSubmit}
+              disabled={!canSend}
+              title={canSend ? "Send message (Enter)" : "Enter a message or attach a file"}
+              whileHover={canSend ? { scale: 1.06 } : {}}
+              whileTap={canSend ? { scale: 0.94 } : {}}
+            >
+              {isLoading ? (
+                <div className="chatgpt-loading-spinner" />
+              ) : (
+                <ArrowUp size={17} strokeWidth={2.4} />
+              )}
+            </motion.button>
+          </div>
+        </div>
+      </motion.div>
+
+      {!isHomeCenter && (
+        <div className="chatgpt-disclaimer">
+          NexaAI 4.0 can make mistakes. Verify critical code and information.
+        </div>
+      )}
+    </div>
   );
 }

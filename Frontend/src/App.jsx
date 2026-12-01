@@ -4,7 +4,7 @@ import ChatArea from "./components/ChatArea";
 import ChunkLoadError from "./components/ChunkLoadError";
 import { api, createThreadId, AUTH_EXPIRED_EVENT } from "./services/api";
 import { loadAuthPage, loadSettings, preloadChunks } from "./services/chunks";
-import "./styles/auth.css"; // Also styles the Suspense fallback
+import "./App.css";
 
 const lazyScreen = (load) =>
   lazy(() => load().catch(() => ({ default: ChunkLoadError })));
@@ -40,7 +40,7 @@ export default function App() {
     typeof window !== "undefined" ? window.innerWidth > 768 : true
   );
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
-  // Stays mounted after first use so it keeps its tab
+  // Stays mounted after first use so it keeps its tab and accent state
   const [settingsMounted, setSettingsMounted] = useState(false);
   const [currentModel, setCurrentModel] = useState("nexa-4");
 
@@ -365,7 +365,7 @@ export default function App() {
   };
 
   return (
-    <div className="nx-app">
+    <div className="chatgpt-app-container">
       {/* Sidebar with Motion */}
       <Sidebar
         threads={threads}
@@ -402,7 +402,7 @@ export default function App() {
 
       {/* Settings Modal Dialog */}
       {settingsMounted && (
-        <Suspense fallback={isSettingsOpen ? <div className="nx-overlay" /> : null}>
+        <Suspense fallback={isSettingsOpen ? <div className="modal-backdrop" /> : null}>
           <SettingsModal
             isOpen={isSettingsOpen}
             onClose={() => setIsSettingsOpen(false)}
@@ -416,7 +416,7 @@ export default function App() {
 
       {/* Full-screen log in and sign up page */}
       {authMode && (
-        <Suspense fallback={<div className="nx-auth-page" aria-busy="true" />}>
+        <Suspense fallback={<div className="chatgpt-auth-page-root" aria-busy="true" />}>
           <AuthPage
             initialMode={authMode}
             onSwitchMode={(newMode) => {

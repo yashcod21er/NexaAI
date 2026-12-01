@@ -1,262 +1,19 @@
-import { useEffect, useId, useRef, useState, useSyncExternalStore } from "react";
+import { useState } from "react";
+import { motion, AnimatePresence } from "framer-motion";
 import {
-  ChevronsUpDown,
-  LogOut,
-  PanelLeftClose,
-  Search,
-  Settings,
+  PanelLeft,
   SquarePen,
+  Search,
   Trash2,
+  Sparkles,
   User,
+  Settings,
   X,
+  LogIn,
+  LogOut,
+  MoreHorizontal,
 } from "lucide-react";
 import NexaLogo from "./NexaLogo";
-import "../styles/sidebar.css";
-
-const SIDEBAR_ID = "nx-sidebar";
-
-// Same breakpoint as the auto-close checks in App.jsx
-const DRAWER_QUERY = "(max-width: 768px)";
-
-const subscribeToDrawer = (onChange) => {
-  const query = window.matchMedia(DRAWER_QUERY);
-  query.addEventListener("change", onChange);
-  return () => query.removeEventListener("change", onChange);
-};
-
-const useIsDrawer = () =>
-  useSyncExternalStore(subscribeToDrawer, () => window.matchMedia(DRAWER_QUERY).matches);
-
-const threadIdOf = (thread) => thread.threadId || thread._id;
-
-const groupByDate = (threads) => {
-  const now = new Date();
-  const startOfDay = (daysAgo) =>
-    new Date(now.getFullYear(), now.getMonth(), now.getDate() - daysAgo);
-
-  const groups = [
-    { label: "Today", since: startOfDay(0), items: [] },
-    { label: "Yesterday", since: startOfDay(1), items: [] },
-    { label: "Previous 7 days", since: startOfDay(7), items: [] },
-    { label: "Older", items: [] },
-  ];
-
-  for (const thread of threads) {
-    const updatedAt = new Date(thread.updatedAt || thread.createdAt || now);
-    groups.find(({ since }) => !since || updatedAt >= since).items.push(thread);
-  }
-  return groups.filter(({ items }) => items.length > 0);
-};
-
-// Accounts without a real name are shown by the first part of their email
-const getDisplayName = ({ name, email }) => {
-  const trimmed = name?.trim();
-  if (trimmed && !trimmed.includes("@")) return trimmed;
-  const localPart = (trimmed || email || "").split("@")[0];
-  return localPart ? localPart.charAt(0).toUpperCase() + localPart.slice(1) : "User";
-};
-
-// `confirm` is null | "ask" | "busy" | "failed"
-function ThreadRow({ title, isActive, confirm, onSelect, onAsk, onCancel, onConfirm }) {
-  const deleteRef = useRef(null);
-  const wasConfirming = useRef(false);
-  const titleId = useId();
-
-  // Cancelling removes the focused button, so put focus back where it came from
-  useEffect(() => {
-    const focusLost = document.activeElement === document.body;
-    if (wasConfirming.current && !confirm && focusLost) deleteRef.current?.focus();
-    wasConfirming.current = Boolean(confirm);
-  }, [confirm]);
-
-  if (!confirm) {
-    return (
-      <li className={`nx-side-row ${isActive ? "nx-side-row--active" : ""}`}>
-        <button
-          type="button"
-          className="nx-side-thread"
-          onClick={onSelect}
-          aria-current={isActive ? "true" : undefined}
-          title={title}
-        >
-          {title}
-        </button>
-        <button
-          ref={deleteRef}
-          type="button"
-          className="nx-icon-btn nx-side-delete"
-          onClick={onAsk}
-          aria-label={`Delete chat: ${title}`}
-          title="Delete chat"
-        >
-          <Trash2 size={15} aria-hidden="true" />
-        </button>
-      </li>
-    );
-  }
-
-  return (
-    <li>
-      <div
-        className="nx-side-confirm"
-        role="group"
-        aria-labelledby={titleId}
-        onKeyDown={(e) => {
-          if (e.key !== "Escape") return;
-          e.stopPropagation();
-          onCancel();
-        }}
-      >
-        <div id={titleId}>
-          <p className="nx-side-confirm-title">{title}</p>
-          <p className="nx-side-confirm-text" role={confirm === "ask" ? undefined : "status"}>
-            {confirm === "ask" && "Delete this chat? This can’t be undone."}
-            {confirm === "busy" && "Deleting…"}
-            {confirm === "failed" && "This chat couldn’t be deleted."}
-          </p>
-        </div>
-        {confirm !== "busy" && (
-          <div className="nx-side-confirm-actions">
-            <button type="button" className="nx-btn nx-btn--secondary" onClick={onCancel} autoFocus>
-              Cancel
-            </button>
-            <button type="button" className="nx-btn nx-btn--danger" onClick={onConfirm}>
-              {confirm === "failed" ? "Try again" : "Delete"}
-            </button>
-          </div>
-        )}
-      </div>
-    </li>
-  );
-}
-
-function AccountMenu({ user, onOpenSettings, onLogout }) {
-  const [isOpen, setIsOpen] = useState(false);
-  const rootRef = useRef(null);
-  const triggerRef = useRef(null);
-  const menuRef = useRef(null);
-  const menuId = useId();
-
-  const displayName = getDisplayName(user);
-
-  useEffect(() => {
-    if (!isOpen) return;
-    menuRef.current?.querySelector("[role=menuitem]")?.focus();
-
-    const handlePointerDown = (e) => {
-      if (!rootRef.current?.contains(e.target)) setIsOpen(false);
-    };
-    document.addEventListener("pointerdown", handlePointerDown);
-    return () => document.removeEventListener("pointerdown", handlePointerDown);
-  }, [isOpen]);
-
-  // Focus the trigger first: the dialog that opens next returns focus to it
-  const choose = (action) => {
-    triggerRef.current?.focus();
-    setIsOpen(false);
-    action();
-  };
-
-  const handleMenuKeyDown = (e) => {
-    if (e.key === "Tab") {
-      triggerRef.current?.focus(); // Tab then moves on from the trigger
-      setIsOpen(false);
-      return;
-    }
-    const items = [...menuRef.current.querySelectorAll("[role=menuitem]")];
-    const index = items.indexOf(document.activeElement);
-    const next = {
-      ArrowDown: (index + 1) % items.length,
-      ArrowUp: (index - 1 + items.length) % items.length,
-      Home: 0,
-      End: items.length - 1,
-    }[e.key];
-    if (next === undefined) return;
-    e.preventDefault();
-    items[next].focus();
-  };
-
-  return (
-    <div
-      ref={rootRef}
-      onKeyDown={(e) => {
-        if (e.key !== "Escape" || !isOpen) return;
-        e.stopPropagation();
-        triggerRef.current?.focus();
-        setIsOpen(false);
-      }}
-    >
-      <button
-        ref={triggerRef}
-        type="button"
-        className="nx-side-account"
-        onClick={() => setIsOpen(!isOpen)}
-        aria-haspopup="menu"
-        aria-expanded={isOpen}
-        aria-controls={isOpen ? menuId : undefined}
-      >
-        <span className="nx-avatar" aria-hidden="true">
-          {displayName.charAt(0).toUpperCase()}
-        </span>
-        <span className="nx-side-who">
-          <span className="nx-side-name">{displayName}</span>
-          {user.email && (
-            <span className="nx-side-detail" title={user.email}>
-              {user.email}
-            </span>
-          )}
-        </span>
-        <ChevronsUpDown size={16} aria-hidden="true" />
-      </button>
-
-      {isOpen && (
-        <div
-          ref={menuRef}
-          id={menuId}
-          className="nx-side-menu"
-          role="menu"
-          aria-label="Account"
-          onKeyDown={handleMenuKeyDown}
-        >
-          <button
-            type="button"
-            role="menuitem"
-            tabIndex={-1}
-            className="nx-side-menu-item"
-            onClick={() => choose(onOpenSettings)}
-          >
-            <Settings size={16} aria-hidden="true" />
-            Settings
-          </button>
-          <button
-            type="button"
-            role="menuitem"
-            tabIndex={-1}
-            className="nx-side-menu-item"
-            onClick={() => choose(onLogout)}
-          >
-            <LogOut size={16} aria-hidden="true" />
-            Log out
-          </button>
-        </div>
-      )}
-    </div>
-  );
-}
-
-// The app starts as offline until its first health check answers: wait before saying so
-function OfflineNote() {
-  const [isVisible, setIsVisible] = useState(false);
-
-  useEffect(() => {
-    const timer = setTimeout(() => setIsVisible(true), 3000);
-    return () => clearTimeout(timer);
-  }, []);
-
-  return (
-    <div role="status">{isVisible && <p className="nx-side-offline">Offline</p>}</div>
-  );
-}
 
 export default function Sidebar({
   threads = [],
@@ -266,237 +23,322 @@ export default function Sidebar({
   onDeleteThread,
   isOpen,
   onToggleSidebar,
-  backendOnline,
   onOpenSettings,
   currentUser,
   onOpenAuth,
   onLogout,
 }) {
+  const [hoveredId, setHoveredId] = useState(null);
   const [searchQuery, setSearchQuery] = useState("");
-  const [pendingDelete, setPendingDelete] = useState(null); // { id, status }
-  const isDrawer = useIsDrawer();
-  const panelRef = useRef(null);
-  const closeRef = useRef(null);
-  const searchRef = useRef(null);
-  const listRef = useRef(null);
-  const wasOpen = useRef(isOpen);
-  const headingId = useId();
+  const [isUserMenuOpen, setIsUserMenuOpen] = useState(false);
 
-  const query = searchQuery.trim();
-  const groups = groupByDate(
-    query
-      ? threads.filter((t) => (t.title || "").toLowerCase().includes(query.toLowerCase()))
-      : threads
-  );
+  const filteredThreads = searchQuery.trim()
+    ? threads.filter((t) =>
+        (t.title || "").toLowerCase().includes(searchQuery.toLowerCase())
+      )
+    : threads;
 
-  // Opening the drawer takes focus; closing hands it to the button that reopens it
-  useEffect(() => {
-    if (wasOpen.current === isOpen) return;
-    wasOpen.current = isOpen;
+  // Group threads into time buckets
+  const groupThreads = () => {
+    const today = [];
+    const yesterday = [];
+    const previousDays = [];
+    const older = [];
 
-    if (isOpen) {
-      if (isDrawer) closeRef.current?.focus();
-      return;
+    const now = new Date();
+    const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    const startOfYesterday = new Date(startOfToday);
+    startOfYesterday.setDate(startOfYesterday.getDate() - 1);
+    const startOfSevenDays = new Date(startOfToday);
+    startOfSevenDays.setDate(startOfSevenDays.getDate() - 7);
+
+    filteredThreads.forEach((t) => {
+      const updatedAt = new Date(t.updatedAt || t.createdAt || Date.now());
+      if (updatedAt >= startOfToday) {
+        today.push(t);
+      } else if (updatedAt >= startOfYesterday) {
+        yesterday.push(t);
+      } else if (updatedAt >= startOfSevenDays) {
+        previousDays.push(t);
+      } else {
+        older.push(t);
+      }
+    });
+
+    const groups = [];
+    if (today.length > 0) groups.push({ label: "Today", items: today });
+    if (yesterday.length > 0) groups.push({ label: "Yesterday", items: yesterday });
+    if (previousDays.length > 0) groups.push({ label: "Previous 7 Days", items: previousDays });
+    if (older.length > 0) groups.push({ label: "Previous 30 Days", items: older });
+
+    return groups;
+  };
+
+  const threadGroups = groupThreads();
+
+  // User display helpers
+  const getDisplayName = () => {
+    if (!currentUser) return "Guest";
+    if (currentUser.name && currentUser.name.trim()) {
+      if (currentUser.name.includes("@")) {
+        const raw = currentUser.name.split("@")[0];
+        return raw.charAt(0).toUpperCase() + raw.slice(1);
+      }
+      return currentUser.name.trim();
     }
-    const active = document.activeElement;
-    if (active !== document.body && !panelRef.current?.contains(active)) return;
-    document
-      .querySelector(`[aria-controls="${SIDEBAR_ID}"], button[aria-label="Open sidebar"]`)
-      ?.focus();
-  }, [isOpen, isDrawer]);
-
-  useEffect(() => {
-    if (!isOpen || !isDrawer) return;
-    const handleKeyDown = (e) => {
-      const active = document.activeElement;
-      const isOurs = active === document.body || panelRef.current?.contains(active);
-      if (e.key === "Escape" && isOurs) onToggleSidebar();
-    };
-    document.addEventListener("keydown", handleKeyDown);
-    return () => document.removeEventListener("keydown", handleKeyDown);
-  }, [isOpen, isDrawer, onToggleSidebar]);
-
-  // Keep Tab inside the drawer
-  const handlePanelKeyDown = (e) => {
-    if (!isDrawer || e.key !== "Tab") return;
-    const stops = [...panelRef.current.querySelectorAll("button:not(:disabled), input")].filter(
-      (el) => el.tabIndex >= 0
-    );
-    const first = stops[0];
-    const last = stops[stops.length - 1];
-    if (e.shiftKey && document.activeElement === first) {
-      e.preventDefault();
-      last.focus();
-    } else if (!e.shiftKey && document.activeElement === last) {
-      e.preventDefault();
-      first.focus();
+    if (currentUser.email) {
+      const raw = currentUser.email.split("@")[0];
+      return raw.charAt(0).toUpperCase() + raw.slice(1);
     }
+    return "User";
   };
 
-  const handleSelect = (id) => {
-    if (isDrawer && id === activeThreadId) onToggleSidebar(); // Already on screen
-    else onSelectThread(id);
-  };
-
-  const handleConfirmDelete = async (id) => {
-    listRef.current?.focus(); // The confirm buttons are about to go away
-    setPendingDelete({ id, status: "busy" });
-    await onDeleteThread(id);
-    // Only visible if the chat is still listed, which means deleting it failed
-    setPendingDelete((prev) => (prev?.id === id ? { id, status: "failed" } : prev));
-  };
-
-  const cancelDelete = () => setPendingDelete(null);
-
-  const handleLogIn = () => {
-    if (isDrawer) onToggleSidebar();
-    onOpenAuth?.("login");
-  };
+  const displayName = getDisplayName();
+  const userInitial = displayName.charAt(0).toUpperCase() || "U";
+  const userEmail = currentUser?.email || "";
 
   return (
-    <>
-      <div
-        className={`nx-side-backdrop ${isOpen ? "nx-side-backdrop--open" : ""}`}
-        onClick={onToggleSidebar}
-        aria-hidden="true"
-      />
-
-      <div
-        ref={panelRef}
-        id={SIDEBAR_ID}
-        className={`nx-side ${isOpen ? "nx-side--open" : ""}`}
-        role={isDrawer ? "dialog" : "complementary"}
-        aria-modal={isDrawer ? "true" : undefined}
-        aria-label="Chats"
-        onKeyDown={handlePanelKeyDown}
-      >
-        <div className="nx-side-header">
-          <NexaLogo size={24} showText showTile={false} />
-          <button
-            ref={closeRef}
-            type="button"
-            className="nx-icon-btn"
+    <AnimatePresence>
+      {isOpen && (
+        <>
+          <motion.div
+            className="sidebar-mobile-backdrop"
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
             onClick={onToggleSidebar}
-            aria-label="Close sidebar"
-            title="Close sidebar"
+          />
+          <motion.aside
+            className="chatgpt-sidebar"
+            initial={{ x: -280, opacity: 0 }}
+            animate={{ x: 0, opacity: 1 }}
+            exit={{ x: -280, opacity: 0 }}
+            transition={{ type: "spring", damping: 28, stiffness: 300 }}
           >
-            <PanelLeftClose size={18} aria-hidden="true" />
-          </button>
-        </div>
+          {/* Top Actions Header */}
+          {/* Top Actions Header with NexaAI Brand */}
+          <div className="sidebar-top-bar">
+            <div className="sidebar-brand-group">
+              <NexaLogo size={26} showText={true} />
+            </div>
 
-        <div className="nx-side-tools">
-          <button
-            type="button"
-            className="nx-btn nx-btn--secondary nx-side-new"
-            onClick={onNewChat}
-            aria-keyshortcuts="Alt+N"
-          >
-            <SquarePen size={16} aria-hidden="true" />
-            New chat
-            <kbd className="nx-side-kbd" aria-hidden="true">
-              Alt+N
-            </kbd>
-          </button>
-
-          <div className="nx-side-search">
-            <Search size={16} aria-hidden="true" />
-            <input
-              ref={searchRef}
-              type="search"
-              className="nx-side-search-input"
-              placeholder="Search chats"
-              aria-label="Search chats"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key !== "Escape" || !searchQuery) return;
-                e.stopPropagation();
-                setSearchQuery("");
-              }}
-            />
-            {searchQuery && (
-              <button
+            <div className="sidebar-top-actions">
+              <motion.button
                 type="button"
-                className="nx-icon-btn nx-side-search-clear"
-                onClick={() => {
-                  setSearchQuery("");
-                  searchRef.current?.focus();
-                }}
-                aria-label="Clear search"
+                className="sidebar-icon-btn"
+                onClick={onNewChat}
+                title="New chat (Alt+N)"
+                whileHover={{ scale: 1.05 }}
+                whileTap={{ scale: 0.95 }}
               >
-                <X size={15} aria-hidden="true" />
-              </button>
-            )}
+                <SquarePen size={18} />
+              </motion.button>
+
+              <motion.button
+                type="button"
+                className="sidebar-icon-btn"
+                onClick={onToggleSidebar}
+                title="Close sidebar"
+                whileHover={{ scale: 1.05 }}
+                whileTap={{ scale: 0.95 }}
+              >
+                <PanelLeft size={18} />
+              </motion.button>
+            </div>
           </div>
-        </div>
 
-        <nav ref={listRef} className="nx-side-list" aria-label="Chat history" tabIndex={-1}>
-          {threads.length === 0 && <p className="nx-side-empty">Your chats will appear here.</p>}
-          {threads.length > 0 && groups.length === 0 && (
-            <p className="nx-side-empty">No chats match “{query}”.</p>
-          )}
-          {groups.map(({ label, items }, index) => (
-            <section key={label} aria-labelledby={`${headingId}-${index}`}>
-              <h2 id={`${headingId}-${index}`} className="nx-side-group">
-                {label}
-              </h2>
-              <ul className="nx-side-threads">
-                {items.map((thread) => {
-                  const id = threadIdOf(thread);
-                  return (
-                    <ThreadRow
-                      key={id}
-                      title={thread.title || "New chat"}
-                      isActive={activeThreadId === id}
-                      confirm={pendingDelete?.id === id ? pendingDelete.status : null}
-                      onSelect={() => handleSelect(id)}
-                      onAsk={() => setPendingDelete({ id, status: "ask" })}
-                      onCancel={cancelDelete}
-                      onConfirm={() => handleConfirmDelete(id)}
-                    />
-                  );
-                })}
-              </ul>
-            </section>
-          ))}
-        </nav>
-
-        {backendOnline === false && <OfflineNote />}
-
-        <div className="nx-side-footer">
-          {currentUser ? (
-            <AccountMenu user={currentUser} onOpenSettings={onOpenSettings} onLogout={onLogout} />
-          ) : (
-            <>
-              <div className="nx-side-guest">
-                <span className="nx-avatar" aria-hidden="true">
-                  <User size={16} />
-                </span>
-                <span className="nx-side-who">
-                  <span className="nx-side-name">Guest</span>
-                  <span className="nx-side-detail">Sign in to save your chats</span>
-                </span>
+          {/* Search Box */}
+          <div className="sidebar-search-wrap">
+            <div className="search-input-box">
+              <Search size={14} className="search-icon" />
+              <input
+                type="text"
+                className="search-input"
+                placeholder="Search chats..."
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+              />
+              {searchQuery && (
                 <button
                   type="button"
-                  className="nx-icon-btn"
-                  onClick={onOpenSettings}
-                  aria-label="Settings"
-                  title="Settings"
+                  className="clear-search-btn"
+                  onClick={() => setSearchQuery("")}
                 >
-                  <Settings size={18} aria-hidden="true" />
+                  <X size={12} />
+                </button>
+              )}
+            </div>
+          </div>
+
+          {/* Conversations History List */}
+          <div className="sidebar-history-container">
+            {threads.length === 0 ? (
+              <div className="sidebar-empty-threads">
+                <Sparkles size={16} className="empty-sparkle" />
+                <p>No conversations yet</p>
+                <span>Ask anything to begin</span>
+              </div>
+            ) : threadGroups.length === 0 ? (
+              <div className="sidebar-empty-threads">
+                <p>No matching chats found</p>
+              </div>
+            ) : (
+              threadGroups.map((group) => (
+                <div key={group.label} className="thread-time-group">
+                  <div className="thread-time-label">{group.label}</div>
+                  <AnimatePresence>
+                    {group.items.map((thread) => {
+                      const id = thread.threadId || thread._id;
+                      const isActive = activeThreadId === id;
+                      const isHovered = hoveredId === id;
+
+                      return (
+                        <motion.div
+                          key={id}
+                          className={`sidebar-thread-row ${isActive ? "active" : ""}`}
+                          onClick={() => onSelectThread(id)}
+                          onMouseEnter={() => setHoveredId(id)}
+                          onMouseLeave={() => setHoveredId(null)}
+                          whileHover={{ x: 2 }}
+                        >
+                          <span className="thread-title-text" title={thread.title || "Chat"}>
+                            {thread.title || "New Chat"}
+                          </span>
+
+                          {(isHovered || isActive) && (
+                            <motion.button
+                              type="button"
+                              className="thread-action-delete"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                onDeleteThread(id);
+                              }}
+                              title="Delete conversation"
+                              initial={{ opacity: 0, scale: 0.8 }}
+                              animate={{ opacity: 1, scale: 1 }}
+                              whileHover={{ scale: 1.15 }}
+                            >
+                              <Trash2 size={13} />
+                            </motion.button>
+                          )}
+                        </motion.div>
+                      );
+                    })}
+                  </AnimatePresence>
+                </div>
+              ))
+            )}
+          </div>
+
+          {/* Bottom Profile and Settings Footer */}
+          <div className="sidebar-user-footer">
+            {currentUser ? (
+              <div className="user-profile-wrapper">
+                {/* Floating ChatGPT Style Popover Menu */}
+                <AnimatePresence>
+                  {isUserMenuOpen && (
+                    <>
+                      <div
+                        className="user-popover-backdrop"
+                        onClick={() => setIsUserMenuOpen(false)}
+                      />
+                      <motion.div
+                        className="chatgpt-user-popover"
+                        initial={{ opacity: 0, y: 8, scale: 0.96 }}
+                        animate={{ opacity: 1, y: 0, scale: 1 }}
+                        exit={{ opacity: 0, y: 8, scale: 0.96 }}
+                        transition={{ duration: 0.15, ease: "easeOut" }}
+                      >
+                        <div className="popover-user-card">
+                          <div className="user-avatar-circle auth-avatar">
+                            <span>{userInitial}</span>
+                          </div>
+                          <div className="user-meta">
+                            <span className="user-display-name">{displayName}</span>
+                            <span className="popover-email">{userEmail}</span>
+                          </div>
+                        </div>
+
+                        <div className="popover-divider" />
+
+                        <button
+                          type="button"
+                          className="popover-menu-item"
+                          onClick={() => {
+                            setIsUserMenuOpen(false);
+                            onOpenSettings();
+                          }}
+                        >
+                          <Settings size={16} />
+                          <span>Settings</span>
+                        </button>
+
+                        <button
+                          type="button"
+                          className="popover-menu-item logout"
+                          onClick={() => {
+                            setIsUserMenuOpen(false);
+                            onLogout();
+                          }}
+                        >
+                          <LogOut size={16} />
+                          <span>Log out</span>
+                        </button>
+                      </motion.div>
+                    </>
+                  )}
+                </AnimatePresence>
+
+                {/* ChatGPT User Profile Pill */}
+                <button
+                  type="button"
+                  className={`user-profile-pill ${isUserMenuOpen ? "active" : ""}`}
+                  onClick={() => setIsUserMenuOpen(!isUserMenuOpen)}
+                  title="Account and settings"
+                >
+                  <div className="user-pill-left">
+                    <div className="user-avatar-circle auth-avatar">
+                      <span>{userInitial}</span>
+                    </div>
+                    <div className="user-meta">
+                      <span className="user-display-name">{displayName}</span>
+                      <span className="user-plan-badge">Free Plan</span>
+                    </div>
+                  </div>
+
+                  <div className="user-pill-right">
+                    <MoreHorizontal size={18} className="user-more-dots" />
+                  </div>
                 </button>
               </div>
-              <button
-                type="button"
-                className="nx-btn nx-btn--secondary nx-side-login"
-                onClick={handleLogIn}
-              >
-                Log in
-              </button>
-            </>
-          )}
-        </div>
-      </div>
-    </>
+            ) : (
+              <div className="guest-login-bar">
+                <div className="guest-info" onClick={() => onOpenAuth?.("login")} title="Log in or create account">
+                  <div className="user-avatar-circle guest-avatar">
+                    <User size={15} />
+                  </div>
+                  <div className="user-meta">
+                    <span className="user-display-name">Guest Mode</span>
+                    <span className="user-plan-badge">Sign in to save chats</span>
+                  </div>
+                </div>
+
+                <motion.button
+                  type="button"
+                  className="sidebar-login-btn"
+                  onClick={() => onOpenAuth?.("login")}
+                  whileHover={{ scale: 1.04 }}
+                  whileTap={{ scale: 0.96 }}
+                >
+                  <LogIn size={13} />
+                  <span>Log in</span>
+                </motion.button>
+              </div>
+            )}
+          </div>
+        </motion.aside>
+        </>
+      )}
+    </AnimatePresence>
   );
 }

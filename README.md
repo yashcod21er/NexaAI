@@ -70,7 +70,7 @@ npm run dev:frontend   # http://localhost:5173
 | `MONGODB_URI` | No | MongoDB connection string. Without it (and without the fallback), data is in memory only. |
 | `MONGODB_FALLBACK_URI` | No | Second connection string (for example a non-SRV `mongodb://` one), used when `MONGODB_URI` is unset or an SRV connection to it fails |
 | `MONGODB_DB_NAME` | No | Database name (default `nexaai`) |
-| `CORS_ORIGIN` | Recommended in production | Comma-separated browser origins allowed to call the API. Empty allows all origins. |
+| `CORS_ORIGIN` | Only if the frontend is on another origin | Comma-separated browser origins allowed to call the API. Empty allows all origins. |
 | `TRUST_PROXY_HOPS` | No | Number of reverse proxies in front of the server (default 1 in production, 0 otherwise) |
 | `NODE_ENV` | No | Set to `production` when deployed |
 | `PORT` | No | HTTP port (default `5000`; Render provides it) |
@@ -100,17 +100,13 @@ GitHub Actions (`.github/workflows/ci.yml`) runs frontend lint and build, and th
 
 ## Deployment (Render)
 
-[`render.yaml`](render.yaml) defines a free Node web service (`nexaai-backend`) and a static site (`nexaai-frontend`).
+[`render.yaml`](render.yaml) defines one free Node web service (`nexaai`). Express serves the API and the built frontend from the same address, so `VITE_API_URL` and `CORS_ORIGIN` are not needed.
 
-1. In the Render Dashboard, create a Blueprint from this repository and enter the prompted values: `GEMINI_API_KEY`, `MONGODB_URI` and `CORS_ORIGIN`. `JWT_SECRET` is generated. `CORS_ORIGIN` is the frontend's public origin, such as `https://<frontend>.onrender.com`; if the assigned URL is different from what you entered, correct it on the backend's Environment page.
-2. Check that the frontend's `VITE_API_URL` is the backend's full `https://` URL. If it is empty or wrong, set it by hand and redeploy the frontend.
-3. Open `<backend URL>/api/health` to confirm the API is up.
+1. In the Render Dashboard, create a Blueprint from this repository, choose the branch to deploy, and enter `GEMINI_API_KEY` and `MONGODB_URI`. `JWT_SECRET` is generated.
+2. In MongoDB Atlas, allow the service's outbound IP addresses under Network Access.
+3. Check the service log for `MongoDB Connected`. Without a database the app still runs, but data is lost on every restart.
 
-If you use a custom domain, update `CORS_ORIGIN` to match. On an existing Blueprint, Render does not prompt for newly added `sync: false` variables, so add them on the service's Environment page.
-
-Free web services spin down after 15 minutes without traffic, and the next request takes about a minute. Without MongoDB, spinning down also erases all data.
-
-**Single-service alternative:** run `npm run build` and `npm start` from the repository root. The backend then serves the built frontend from the same origin, so `VITE_API_URL` is not needed.
+Free services sleep when idle, so the first request after a pause is slow.
 
 ## Project structure
 
