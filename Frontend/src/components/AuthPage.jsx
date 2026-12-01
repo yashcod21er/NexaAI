@@ -1,14 +1,88 @@
-import { useState } from "react";
-import { motion, AnimatePresence } from "framer-motion";
-import {
-  Eye,
-  EyeOff,
-  AlertCircle,
-  CheckCircle2,
-  ArrowLeft,
-} from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { flushSync } from "react-dom";
+import { Eye, EyeOff } from "lucide-react";
 import { api } from "../services/api";
 import NexaLogo from "./NexaLogo";
+import "../styles/auth.css";
+
+const MIN_PASSWORD_LENGTH = 6;
+
+const COPY = {
+  login: {
+    heading: "Log in",
+    intro: "Use the email and password for your NexaAI account.",
+    submit: "Log in",
+    pending: "Logging in…",
+    switchPrompt: "No account yet?",
+    switchAction: "Create an account",
+    otherMode: "signup",
+  },
+  signup: {
+    heading: "Create your account",
+    intro: "Save your chats and open them from any device.",
+    submit: "Create account",
+    pending: "Creating account…",
+    switchPrompt: "Already have an account?",
+    switchAction: "Log in",
+    otherMode: "login",
+  },
+};
+
+// Errors keyed by field name, in the order the fields appear on screen
+const validate = ({ mode, name, email, emailMalformed, password }) => {
+  const errors = {};
+  if (mode === "signup" && !name) errors.name = "Enter your name.";
+  if (!email) errors.email = "Enter your email address.";
+  else if (emailMalformed) errors.email = "Enter a valid email address.";
+  if (!password) {
+    errors.password = mode === "signup" ? "Enter a password." : "Enter your password.";
+  } else if (mode === "signup" && password.length < MIN_PASSWORD_LENGTH) {
+    errors.password = `Use at least ${MIN_PASSWORD_LENGTH} characters.`;
+  }
+  return errors;
+};
+
+// fetch() and JSON parsing fail with browser wording that means nothing to the user
+const toMessage = (err, mode) => {
+  if (err instanceof TypeError) {
+    return "Could not reach the server. Check your connection and try again.";
+  }
+  if (err instanceof SyntaxError) {
+    return "The server sent an unexpected response. Please try again.";
+  }
+  return (
+    err?.message ||
+    (mode === "signup"
+      ? "Your account could not be created. Please try again."
+      : "You could not be logged in. Please try again.")
+  );
+};
+
+function Field({ id, label, hint, error, inputClassName = "", children, ...inputProps }) {
+  const note = error || hint;
+  const noteId = `${id}-note`;
+  return (
+    <div className="nx-auth-field">
+      <label className="nx-auth-label" htmlFor={id}>{label}</label>
+      <div className="nx-auth-control">
+        <input
+          id={id}
+          className={`nx-auth-input ${inputClassName}`}
+          aria-required="true"
+          aria-invalid={error ? true : undefined}
+          aria-describedby={note ? noteId : undefined}
+          {...inputProps}
+        />
+        {children}
+      </div>
+      {note && (
+        <p id={noteId} className={error ? "nx-auth-note nx-auth-note--error" : "nx-auth-note"}>
+          {note}
+        </p>
+      )}
+    </div>
+  );
+}
 
 export default function AuthPage({
   initialMode = "login",
@@ -18,371 +92,257 @@ export default function AuthPage({
 }) {
   const [mode, setMode] = useState(initialMode); // "login" | "signup"
   const [prevInitialMode, setPrevInitialMode] = useState(initialMode);
+  const [values, setValues] = useState({ name: "", email: "", password: "" });
+  const [showPassword, setShowPassword] = useState(false);
+  const [errors, setErrors] = useState({});
+  const [serverError, setServerError] = useState("");
+  const [pending, setPending] = useState(false);
+
+  const pageRef = useRef(null);
+  const formRef = useRef(null);
+  const submitRef = useRef(null);
+  const pendingRef = useRef(false); // Blocks a second submit before the next render
+
+  const isSignup = mode === "signup";
+  const copy = isSignup ? COPY.signup : COPY.login;
+
+  const changeMode = (newMode) => {
+    setMode(newMode);
+    setErrors({});
+    setServerError("");
+    setShowPassword(false);
+  };
+
   if (initialMode !== prevInitialMode) {
     setPrevInitialMode(initialMode);
-    setMode(initialMode);
+    if (initialMode !== mode) changeMode(initialMode);
   }
-  const [name, setName] = useState("");
-  const [email, setEmail] = useState("");
-  const [password, setPassword] = useState("");
-  const [showPassword, setShowPassword] = useState(false);
-  const [error, setError] = useState("");
-  const [isLoading, setIsLoading] = useState(false);
-  const [successMsg, setSuccessMsg] = useState("");
 
-  const switchMode = (newMode) => {
-    setMode(newMode);
-    setError("");
-    setSuccessMsg("");
-    onSwitchMode?.(newMode);
+  // Give focus back to whatever opened the page
+  useEffect(() => {
+    const opener = document.activeElement;
+    return () => {
+      if (opener?.isConnected) opener.focus?.();
+    };
+  }, []);
+
+  // Start at the first field, on open and after switching mode
+  useEffect(() => {
+    formRef.current?.querySelector("input")?.focus();
+  }, [mode]);
+
+  // The submit button can lose focus while it is disabled
+  useEffect(() => {
+    if (serverError && !pageRef.current?.contains(document.activeElement)) {
+      submitRef.current?.focus();
+    }
+  }, [serverError]);
+
+  // Escape leaves; Tab stays inside because the app is still mounted behind this page
+  useEffect(() => {
+    const handleKeydown = (e) => {
+      if (e.defaultPrevented || e.isComposing) return;
+      if (e.key === "Escape") {
+        if (!pendingRef.current) onBack?.();
+        return;
+      }
+      if (e.key !== "Tab") return;
+
+      const page = pageRef.current;
+      const items = page?.querySelectorAll("button:not(:disabled), input:not(:disabled)");
+      if (!items?.length) return;
+      const first = items[0];
+      const last = items[items.length - 1];
+      const active = document.activeElement;
+      // Focus on something disabled cannot be tabbed from reliably either
+      const lost = !page.contains(active) || active.disabled;
+      if (e.shiftKey && (lost || active === first)) {
+        e.preventDefault();
+        last.focus();
+      } else if (!e.shiftKey && (lost || active === last)) {
+        e.preventDefault();
+        first.focus();
+      }
+    };
+    document.addEventListener("keydown", handleKeydown);
+    return () => document.removeEventListener("keydown", handleKeydown);
+  }, [onBack]);
+
+  const handleChange = (e) => {
+    const { name, value } = e.target;
+    setValues((prev) => ({ ...prev, [name]: value }));
+    setErrors((prev) => ({ ...prev, [name]: undefined }));
+    setServerError("");
+  };
+
+  const handleSwitch = () => {
+    changeMode(copy.otherMode);
+    onSwitchMode?.(copy.otherMode);
   };
 
   const handleSubmit = async (e) => {
-    e?.preventDefault();
-    setError("");
-    setSuccessMsg("");
+    e.preventDefault();
+    if (pendingRef.current) return;
 
-    const trimmedEmail = email.trim().toLowerCase();
+    const fields = e.currentTarget.elements;
+    const name = values.name.trim();
+    const email = values.email.trim().toLowerCase();
+    const { password } = values;
 
-    if (!trimmedEmail || !password) {
-      setError("Please fill in all required fields.");
+    const found = validate({
+      mode,
+      name,
+      email,
+      emailMalformed: fields.namedItem("email").validity.typeMismatch,
+      password,
+    });
+    // Rendered before focus moves, so the message is announced with the field
+    flushSync(() => {
+      setErrors(found);
+      setServerError("");
+    });
+    const [firstInvalid] = Object.keys(found);
+    if (firstInvalid) {
+      fields.namedItem(firstInvalid).focus();
       return;
     }
 
-    if (mode === "signup" && !name.trim()) {
-      setError("Please enter your full name.");
-      return;
-    }
-
-    if (password.length < 6) {
-      setError("Password must be at least 6 characters.");
-      return;
-    }
-
-    setIsLoading(true);
-
+    pendingRef.current = true;
+    setPending(true);
+    let user;
     try {
-      if (mode === "signup") {
-        const res = await api.register({
-          name: name.trim(),
-          email: trimmedEmail,
-          password,
-        });
-        if (res?.success && res.user) {
-          setSuccessMsg("Account created! Redirecting to NexaAI...");
-          setTimeout(() => {
-            onAuthSuccess?.(res.user);
-          }, 600);
-        } else {
-          setError(res?.error || "Registration failed. Please try again.");
-        }
-      } else {
-        const res = await api.login({
-          email: trimmedEmail,
-          password,
-        });
-        if (res?.success && res.user) {
-          setSuccessMsg("Welcome back! Redirecting...");
-          setTimeout(() => {
-            onAuthSuccess?.(res.user);
-          }, 500);
-        } else {
-          setError(res?.error || "Invalid email or password.");
-        }
-      }
+      const res = isSignup
+        ? await api.register({ name, email, password })
+        : await api.login({ email, password });
+      if (!res?.success || !res.user) throw new Error(res?.error);
+      user = res.user;
     } catch (err) {
-      setError(err.message || "Authentication failed. Please check your credentials.");
-    } finally {
-      setIsLoading(false);
+      setServerError(toMessage(err, mode));
     }
-  };
-
-  // 1-Click Social Sign-in for Google / Microsoft / Apple
-  const handleSocialSignIn = async (providerName) => {
-    setError("");
-    setSuccessMsg(`Signing in with ${providerName}...`);
-    setIsLoading(true);
-
-    try {
-      const demoEmail = `${providerName.toLowerCase()}_user@example.com`;
-      const demoName = `${providerName} User`;
-      const demoPass = "socialAuthPassword2026!";
-
-      let res;
-      try {
-        res = await api.login({ email: demoEmail, password: demoPass });
-      } catch {
-        res = await api.register({ name: demoName, email: demoEmail, password: demoPass });
-      }
-
-      if (res?.success && res.user) {
-        setSuccessMsg(`Successfully authenticated via ${providerName}!`);
-        setTimeout(() => {
-          onAuthSuccess?.(res.user);
-        }, 500);
-      }
-    } catch (err) {
-      setError(`Failed to sign in with ${providerName}: ${err.message}`);
-    } finally {
-      setIsLoading(false);
-    }
+    pendingRef.current = false;
+    setPending(false);
+    if (user) onAuthSuccess?.(user);
   };
 
   return (
-    <div className="chatgpt-auth-page-root">
-      {/* Top Navigation Bar with Back Arrow */}
-      <header className="chatgpt-auth-header">
-        <button
-          type="button"
-          className="chatgpt-auth-back-btn"
-          onClick={onBack}
-          title="Return to chat"
+    <div
+      ref={pageRef}
+      className="nx-auth-page"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="nx-auth-heading"
+      aria-describedby="nx-auth-intro"
+    >
+      <div className="nx-auth-column">
+        <div className="nx-auth-brand">
+          <NexaLogo size={28} showText />
+        </div>
+
+        <h1 id="nx-auth-heading" className="nx-auth-heading">{copy.heading}</h1>
+        <p id="nx-auth-intro" className="nx-auth-intro">{copy.intro}</p>
+
+        <form
+          ref={formRef}
+          className="nx-auth-form"
+          onSubmit={handleSubmit}
+          aria-busy={pending}
+          noValidate
         >
-          <ArrowLeft size={18} />
-          <span>Back to NexaAI</span>
-        </button>
+          {serverError && (
+            <p className="nx-auth-alert" role="alert">{serverError}</p>
+          )}
 
-        <button
-          type="button"
-          className="chatgpt-auth-guest-link"
-          onClick={onBack}
-        >
-          Stay in guest mode
-        </button>
-      </header>
+          {isSignup && (
+            <Field
+              id="nx-auth-name"
+              name="name"
+              label="Name"
+              type="text"
+              autoComplete="name"
+              value={values.name}
+              onChange={handleChange}
+              readOnly={pending}
+              error={errors.name}
+            />
+          )}
 
-      {/* Main Centered Auth Card */}
-      <div className="chatgpt-auth-main">
-        <motion.div
-          className="chatgpt-auth-card"
-          initial={{ opacity: 0, y: 18 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.35, ease: [0.16, 1, 0.3, 1] }}
-        >
-          {/* NexaAI Glowing Brand Logo */}
-          <div className="chatgpt-auth-icon-wrap">
-            <NexaLogo size={52} glow={true} />
-          </div>
+          <Field
+            id="nx-auth-email"
+            name="email"
+            label="Email"
+            type="email"
+            autoComplete="email"
+            autoCapitalize="none"
+            spellCheck={false}
+            value={values.email}
+            onChange={handleChange}
+            readOnly={pending}
+            error={errors.email}
+          />
 
-          {/* Title & Subtitle */}
-          <div className="chatgpt-auth-title-section">
-            <h1 className="chatgpt-auth-heading">
-              {mode === "login" ? "Welcome back" : "Create your account"}
-            </h1>
-            <p className="chatgpt-auth-subheading">
-              {mode === "login"
-                ? "Log in to your NexaAI account to continue"
-                : "Join NexaAI to sync and save your chats across devices"}
-            </p>
-          </div>
-
-          {/* Error & Success Message Alerts */}
-          <AnimatePresence>
-            {error && (
-              <motion.div
-                className="chatgpt-auth-alert error"
-                initial={{ opacity: 0, y: -8 }}
-                animate={{ opacity: 1, y: 0 }}
-                exit={{ opacity: 0, y: -8 }}
-              >
-                <AlertCircle size={16} />
-                <span>{error}</span>
-              </motion.div>
-            )}
-            {successMsg && (
-              <motion.div
-                className="chatgpt-auth-alert success"
-                initial={{ opacity: 0, y: -8 }}
-                animate={{ opacity: 1, y: 0 }}
-                exit={{ opacity: 0, y: -8 }}
-              >
-                <CheckCircle2 size={16} />
-                <span>{successMsg}</span>
-              </motion.div>
-            )}
-          </AnimatePresence>
-
-          {/* Authentication Form */}
-          <form className="chatgpt-auth-form" onSubmit={handleSubmit}>
-            {mode === "signup" && (
-              <div className="chatgpt-auth-field">
-                <label className="chatgpt-auth-label">Full name</label>
-                <input
-                  type="text"
-                  className="chatgpt-auth-input"
-                  placeholder="John Doe"
-                  value={name}
-                  onChange={(e) => setName(e.target.value)}
-                  autoComplete="name"
-                  required
-                />
-              </div>
-            )}
-
-            <div className="chatgpt-auth-field">
-              <label className="chatgpt-auth-label">Email address</label>
-              <input
-                type="email"
-                className="chatgpt-auth-input"
-                placeholder="name@example.com"
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                autoComplete="email"
-                required
-              />
-            </div>
-
-            <div className="chatgpt-auth-field">
-              <div className="chatgpt-auth-password-header">
-                <label className="chatgpt-auth-label">Password</label>
-                {mode === "login" && (
-                  <button
-                    type="button"
-                    className="chatgpt-forgot-pass-btn"
-                    onClick={() => alert("Password reset link sent to " + (email || "your email"))}
-                  >
-                    Forgot password?
-                  </button>
-                )}
-              </div>
-              <div className="chatgpt-auth-input-wrapper">
-                <input
-                  type={showPassword ? "text" : "password"}
-                  className="chatgpt-auth-input"
-                  placeholder="At least 6 characters"
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  autoComplete={mode === "signup" ? "new-password" : "current-password"}
-                  required
-                />
-                <button
-                  type="button"
-                  className="chatgpt-password-toggle"
-                  onClick={() => setShowPassword(!showPassword)}
-                  title={showPassword ? "Hide password" : "Show password"}
-                >
-                  {showPassword ? <EyeOff size={17} /> : <Eye size={17} />}
-                </button>
-              </div>
-            </div>
-
-            {/* Primary Action Button */}
+          <Field
+            id="nx-auth-password"
+            name="password"
+            label="Password"
+            type={showPassword ? "text" : "password"}
+            autoComplete={isSignup ? "new-password" : "current-password"}
+            autoCapitalize="none"
+            autoCorrect="off"
+            spellCheck={false}
+            inputClassName="nx-auth-input--password"
+            value={values.password}
+            onChange={handleChange}
+            readOnly={pending}
+            hint={isSignup ? `At least ${MIN_PASSWORD_LENGTH} characters` : undefined}
+            error={errors.password}
+          >
             <button
-              type="submit"
-              className="chatgpt-auth-continue-btn"
-              disabled={isLoading}
+              type="button"
+              className="nx-icon-btn nx-auth-reveal"
+              aria-label="Show password"
+              aria-pressed={showPassword}
+              aria-controls="nx-auth-password"
+              title={showPassword ? "Hide password" : "Show password"}
+              onClick={() => setShowPassword((shown) => !shown)}
             >
-              {isLoading ? (
-                <div className="chatgpt-auth-spinner" />
+              {showPassword ? (
+                <EyeOff size={18} aria-hidden="true" />
               ) : (
-                <span>Continue</span>
+                <Eye size={18} aria-hidden="true" />
               )}
             </button>
-          </form>
+          </Field>
 
-          {/* Mode Switcher Link */}
-          <div className="chatgpt-auth-switch-link">
-            {mode === "login" ? (
-              <span>
-                Don't have an account?{" "}
-                <button
-                  type="button"
-                  className="chatgpt-link-action"
-                  onClick={() => switchMode("signup")}
-                >
-                  Sign up
-                </button>
-              </span>
-            ) : (
-              <span>
-                Already have an account?{" "}
-                <button
-                  type="button"
-                  className="chatgpt-link-action"
-                  onClick={() => switchMode("login")}
-                >
-                  Log in
-                </button>
-              </span>
-            )}
-          </div>
+          <button
+            ref={submitRef}
+            type="submit"
+            className="nx-btn nx-btn--primary nx-auth-submit"
+            disabled={pending}
+            aria-busy={pending}
+          >
+            {pending ? copy.pending : copy.submit}
+          </button>
+          <span className="nx-sr-only" role="status">{pending ? copy.pending : ""}</span>
+        </form>
 
-          {/* OR Divider */}
-          <div className="chatgpt-auth-divider">
-            <span className="chatgpt-divider-line" />
-            <span className="chatgpt-divider-text">OR</span>
-            <span className="chatgpt-divider-line" />
-          </div>
+        <p className="nx-auth-switch">
+          <span>{copy.switchPrompt}</span>
+          <button type="button" className="nx-auth-link" onClick={handleSwitch} disabled={pending}>
+            {copy.switchAction}
+          </button>
+        </p>
 
-          {/* Social Sign-In Providers */}
-          <div className="chatgpt-social-buttons">
-            {/* Google */}
-            <button
-              type="button"
-              className="chatgpt-social-btn"
-              onClick={() => handleSocialSignIn("Google")}
-            >
-              <svg width="20" height="20" viewBox="0 0 24 24" className="social-icon">
-                <path
-                  fill="#4285F4"
-                  d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17z"
-                />
-                <path
-                  fill="#34A853"
-                  d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3.05c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.1-6.72-4.93H1.25v3.15C3.25 21.36 7.33 24 12 24z"
-                />
-                <path
-                  fill="#FBBC05"
-                  d="M5.28 14.27c-.25-.72-.38-1.49-.38-2.27s.13-1.55.38-2.27V6.58H1.25C.45 8.17 0 9.97 0 12s.45 3.83 1.25 5.42l4.03-3.15z"
-                />
-                <path
-                  fill="#EA4335"
-                  d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.33 0 3.25 2.64 1.25 6.58l4.03 3.15c.95-2.83 3.6-4.98 6.72-4.98z"
-                />
-              </svg>
-              <span>Continue with Google</span>
-            </button>
-
-            {/* Microsoft */}
-            <button
-              type="button"
-              className="chatgpt-social-btn"
-              onClick={() => handleSocialSignIn("Microsoft")}
-            >
-              <svg width="19" height="19" viewBox="0 0 23 23" className="social-icon">
-                <path fill="#f35325" d="M1 1h10v10H1z" />
-                <path fill="#81bc06" d="M12 1h10v10H12z" />
-                <path fill="#05a6f0" d="M1 12h10v10H1z" />
-                <path fill="#ffba08" d="M12 12h10v10H12z" />
-              </svg>
-              <span>Continue with Microsoft Account</span>
-            </button>
-
-            {/* Apple */}
-            <button
-              type="button"
-              className="chatgpt-social-btn"
-              onClick={() => handleSocialSignIn("Apple")}
-            >
-              <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor" className="social-icon">
-                <path d="M18.71 19.5c-.83 1.24-1.71 2.45-3.05 2.47-1.34.03-1.77-.79-3.29-.79-1.53 0-2 .77-3.27.82-1.31.05-2.3-1.32-3.14-2.53C4.25 17 2.94 12.45 4.7 9.39c.87-1.52 2.43-2.48 4.12-2.51 1.28-.02 2.5.87 3.29.87.78 0 2.26-1.07 3.81-.91.65.03 2.47.26 3.64 1.98-.09.06-2.17 1.28-2.15 3.81.03 3.02 2.65 4.03 2.68 4.04-.03.07-.42 1.44-1.38 2.83M15.97 6.8c.62-.75 1.04-1.8 1.01-2.8-.88.04-1.95.59-2.57 1.34-.55.63-.99 1.68-.86 2.66.99.08 2.02-.45 2.42-1.2z" />
-              </svg>
-              <span>Continue with Apple</span>
-            </button>
-          </div>
-        </motion.div>
+        <div className="nx-auth-guest">
+          <button
+            type="button"
+            className="nx-auth-link nx-auth-link--quiet"
+            onClick={() => onBack?.()}
+            disabled={pending}
+          >
+            Continue without an account
+          </button>
+        </div>
       </div>
-
-      {/* Legal Footer Links */}
-      <footer className="chatgpt-auth-footer">
-        <a href="#terms" onClick={(e) => e.preventDefault()} className="chatgpt-footer-link">
-          Terms of Use
-        </a>
-        <span className="chatgpt-footer-bullet">|</span>
-        <a href="#privacy" onClick={(e) => e.preventDefault()} className="chatgpt-footer-link">
-          Privacy Policy
-        </a>
-      </footer>
     </div>
   );
 }

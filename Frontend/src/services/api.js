@@ -1,6 +1,27 @@
+// Accepts "https://host/", "host.onrender.com" or "localhost:5000" and returns an
+// origin without a trailing slash, so `${API_BASE}/api/...` is always well formed.
+const normalizeApiUrl = (value) => {
+  const url = (value || "").trim().replace(/\/+$/, "");
+  if (!url || /^[a-z][a-z\d+.-]*:\/\//i.test(url)) return url;
+  const host = url.replace(/^\/+/, "");
+  const isLocal = /^(localhost|127\.0\.0\.1|\[::1\])(:|\/|$)/i.test(host);
+  return `${isLocal ? "http" : "https"}://${host}`;
+};
+
 const API_BASE =
-  import.meta.env.VITE_API_URL ||
+  normalizeApiUrl(import.meta.env.VITE_API_URL) ||
   (import.meta.env.PROD ? "" : "http://localhost:5000");
+
+// Fired when the backend rejects the stored token, so the UI can drop to guest mode
+export const AUTH_EXPIRED_EVENT = "nexaai_auth_expired";
+
+export class ApiError extends Error {
+  constructor(message, status = 0) {
+    super(message);
+    this.name = "ApiError";
+    this.status = status;
+  }
+}
 
 // Storage keys
 const TOKEN_KEY = "nexaai_auth_token";
@@ -14,6 +35,60 @@ const getAuthHeaders = () => {
     headers["Authorization"] = `Bearer ${token}`;
   }
   return headers;
+};
+
+// Error bodies are normally JSON, but a proxy or SPA fallback can return HTML
+const readJson = async (res) => {
+  try {
+    return await res.json();
+  } catch {
+    return null;
+  }
+};
+
+// Drop the session the request was made with, unless the user has logged in again since
+const expireSession = (token) => {
+  if (!token || localStorage.getItem(TOKEN_KEY) !== token) return;
+  localStorage.removeItem(TOKEN_KEY);
+  localStorage.removeItem(USER_KEY);
+  window.dispatchEvent(new Event(AUTH_EXPIRED_EVENT));
+};
+
+const toApiError = async (res, token) => {
+  const data = await readJson(res);
+  // Thread routes treat an expired token as a guest, so a 404 may really mean "logged out"
+  const loggedOut =
+    res.status === 401 || (res.status === 404 && token && !(await api.getMe()));
+  if (loggedOut) {
+    expireSession(token);
+    return new ApiError(
+      token
+        ? "Your session has expired. Please log in again."
+        : data?.error || "Please log in to continue.",
+      401
+    );
+  }
+  if (res.status === 404) {
+    return new ApiError("This conversation is no longer available.", 404);
+  }
+  return new ApiError(data?.error || `Server returned status ${res.status}`, res.status);
+};
+
+// JSON request that throws ApiError for any non-2xx or non-JSON response
+const requestJson = async (path, options = {}) => {
+  const token = localStorage.getItem(TOKEN_KEY);
+  const res = await fetch(`${API_BASE}${path}`, { ...options, headers: getAuthHeaders() });
+  if (!res.ok) throw await toApiError(res, token);
+  const data = await readJson(res);
+  if (!data) throw new ApiError("The server sent an unexpected response.", res.status);
+  return data;
+};
+
+// Unguessable thread id (randomUUID only exists in secure contexts)
+export const createThreadId = () => {
+  if (typeof crypto.randomUUID === "function") return `thread_${crypto.randomUUID()}`;
+  const bytes = crypto.getRandomValues(new Uint8Array(16));
+  return `thread_${Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("")}`;
 };
 
 export const api = {
@@ -87,25 +162,28 @@ export const api = {
   },
 
   async getMe() {
-    try {
-      const token = this.getStoredToken();
-      if (!token) return null;
+    const token = this.getStoredToken();
+    if (!token) return null;
 
+    try {
       const res = await fetch(`${API_BASE}/api/auth/me`, {
         headers: getAuthHeaders(),
       });
-      if (!res.ok) {
-        this.clearAuthSession();
+      if ([401, 403, 404].includes(res.status)) {
+        // Token is invalid or the account is gone
+        expireSession(token);
         return null;
       }
+      if (!res.ok) throw new ApiError(`Server returned status ${res.status}`, res.status);
       const data = await res.json();
-      if (data.user) {
+      if (data.user && this.getStoredToken() === token) {
         localStorage.setItem(USER_KEY, JSON.stringify(data.user));
       }
       return data.user;
     } catch (err) {
+      // A network or server failure says nothing about the token: stay logged in
       console.warn("Verify session error:", err);
-      return null;
+      return this.getStoredUser();
     }
   },
 
@@ -118,7 +196,8 @@ export const api = {
   // ==========================================
   async getStatus() {
     try {
-      const res = await fetch(`${API_BASE}/`);
+      const res = await fetch(`${API_BASE}/api/health`);
+      if (!res.ok) throw new Error(`Server returned status ${res.status}`);
       return await res.json();
     } catch (err) {
       console.warn("Backend offline or unreachable:", err.message);
@@ -128,78 +207,107 @@ export const api = {
 
   // ==========================================
   // Chat & Threads Endpoints
+  // The backend identifies the caller from the Bearer token only.
   // ==========================================
-  async createThread(userId = "guest_user", title = "New Conversation") {
-    try {
-      const res = await fetch(`${API_BASE}/api/chats/new-thread`, {
-        method: "POST",
-        headers: getAuthHeaders(),
-        body: JSON.stringify({ userId, title }),
-      });
-      return await res.json();
-    } catch (err) {
-      console.error("Failed to create thread:", err);
-      throw err;
-    }
+  async createThread(title = "New Conversation") {
+    return requestJson("/api/chats/new-thread", {
+      method: "POST",
+      body: JSON.stringify({ title }),
+    });
   },
 
-  async getThreads(userId = "guest_user") {
-    try {
-      const res = await fetch(
-        `${API_BASE}/api/chats/threads?userId=${encodeURIComponent(userId)}`,
-        { headers: getAuthHeaders() }
-      );
-      return await res.json();
-    } catch (err) {
-      console.error("Failed to fetch threads:", err);
-      return { success: false, threads: [] };
-    }
+  async getThreads() {
+    return requestJson("/api/chats/threads");
   },
 
   async getThread(id) {
-    try {
-      const res = await fetch(`${API_BASE}/api/chats/thread/${id}`, {
-        headers: getAuthHeaders(),
-      });
-      return await res.json();
-    } catch (err) {
-      console.error("Failed to fetch thread:", err);
-      throw err;
-    }
+    return requestJson(`/api/chats/thread/${encodeURIComponent(id)}`);
   },
 
   async deleteThread(id) {
+    const isGuest = !this.getStoredToken();
     try {
-      const res = await fetch(`${API_BASE}/api/chats/thread/${id}`, {
+      return await requestJson(`/api/chats/thread/${encodeURIComponent(id)}`, {
         method: "DELETE",
-        headers: getAuthHeaders(),
       });
-      return await res.json();
     } catch (err) {
-      console.error("Failed to delete thread:", err);
+      // Nothing left to delete for this user: let the UI drop its local entry
+      if (err.status === 404 || (err.status === 401 && isGuest)) {
+        return { success: true, notFound: true };
+      }
       throw err;
     }
   },
 
-  // Real-time character-by-character streaming via SSE with attachment support
-  async sendMessageStream({ threadId, message, attachments = [], userId = "guest_user", onChunk, onDone, onError }) {
-    try {
-      const res = await fetch(`${API_BASE}/api/chats/chat/stream`, {
-        method: "POST",
-        headers: getAuthHeaders(),
-        body: JSON.stringify({
-          threadID: threadId,
-          threadId: threadId,
-          message,
-          attachments,
-          userId,
-          sender: "user",
-        }),
-      });
+  // Real-time streaming via SSE with attachment support.
+  // Settles exactly once: onDone(data) on success or onError(err) on failure.
+  async sendMessageStream({ threadId, message, attachments = [], model, onChunk, onDone, onError }) {
+    let settled = false;
+    const finish = (data) => {
+      if (settled) return;
+      settled = true;
+      onDone?.(data);
+    };
+    const fail = (err) => {
+      if (settled) return;
+      settled = true;
+      console.error("Stream failed:", err);
+      onError?.(err);
+    };
 
-      if (!res.ok) {
-        throw new Error(`Server returned status ${res.status}`);
+    // Returns true once the server has terminated the stream
+    const handleEvent = (event) => {
+      const line = event.trim();
+      if (!line.startsWith("data:")) return false;
+      const dataStr = line.slice(5).trim();
+
+      if (dataStr === "[DONE]") {
+        finish();
+        return true;
       }
+
+      let parsed;
+      try {
+        parsed = JSON.parse(dataStr);
+      } catch (e) {
+        console.warn("SSE parse error:", e);
+        return false;
+      }
+
+      if (parsed.error) {
+        fail(new ApiError(parsed.error));
+      } else {
+        if (parsed.content && !settled) onChunk?.(parsed.content);
+        if (parsed.done) finish(parsed);
+      }
+      return false;
+    };
+
+    try {
+      const token = this.getStoredToken();
+      let res;
+      try {
+        res = await fetch(`${API_BASE}/api/chats/chat/stream`, {
+          method: "POST",
+          headers: getAuthHeaders(),
+          body: JSON.stringify({
+            threadID: threadId,
+            threadId: threadId,
+            message,
+            attachments,
+            model,
+            sender: "user",
+          }),
+        });
+      } catch {
+        throw new ApiError(
+          import.meta.env.DEV
+            ? `Could not reach the server. Make sure the backend is running at ${API_BASE}.`
+            : "Could not reach the server. Check your connection and try again."
+        );
+      }
+
+      if (!res.ok) throw await toApiError(res, token);
 
       const reader = res.body.getReader();
       const decoder = new TextDecoder();
@@ -207,49 +315,21 @@ export const api = {
 
       while (true) {
         const { value, done } = await reader.read();
-        if (done) break;
+        buffer += done ? decoder.decode() : decoder.decode(value, { stream: true });
 
-        buffer += decoder.decode(value, { stream: true });
-        const lines = buffer.split("\n\n");
-        buffer = lines.pop(); // Retain incomplete line for next iteration
+        const events = buffer.split(/\r?\n\r?\n/);
+        buffer = done ? "" : events.pop(); // Retain incomplete event for next iteration
 
-        for (const line of lines) {
-          const trimmed = line.trim();
-          if (!trimmed.startsWith("data: ")) continue;
-          const dataStr = trimmed.slice(6);
-
-          if (dataStr === "[DONE]") {
-            if (onDone) onDone();
-            return;
-          }
-
-          try {
-            const parsed = JSON.parse(dataStr);
-            if (parsed.content && onChunk) {
-              onChunk(parsed.content);
-            }
-            if (parsed.error) {
-              if (onChunk) {
-                onChunk(`\n\n⚠️ ${parsed.error}`);
-              }
-              if (onError) {
-                onError(new Error(parsed.error));
-              }
-            }
-            if (parsed.done && onDone) {
-              onDone(parsed);
-            }
-          } catch (e) {
-            console.warn("SSE parse error:", e);
-          }
+        for (const event of events) {
+          if (handleEvent(event)) return;
         }
+        if (done) break;
       }
 
-      if (onDone) onDone();
+      // Connection closed without a done/error event
+      fail(new ApiError("The response was interrupted. Please try again."));
     } catch (err) {
-      console.error("Stream failed:", err);
-      if (onError) onError(err);
-      throw err;
+      fail(err);
     }
   },
 };

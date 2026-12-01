@@ -1,0 +1,32 @@
+.nx-logo {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-2);
+  color: var(--text);
+}
+
+.nx-logo-mark {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.nx-logo-mark svg {
+  display: block;
+  flex-shrink: 0;
+}
+
+.nx-logo-mark--tile {
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+  background: var(--raised);
+}
+
+.nx-logo-mark--large { border-radius: var(--r-md); }
+
+.nx-logo-text {
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+}

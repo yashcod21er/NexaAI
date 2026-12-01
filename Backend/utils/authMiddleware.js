@@ -1,6 +1,15 @@
 import jwt from "jsonwebtoken";
+import { getJwtSecret } from "../config/jwt.js";
 
-const JWT_SECRET = process.env.JWT_SECRET || "nexaai_default_secret_jwt_key_2026";
+// Verifies a Bearer token and returns its payload, or throws
+const verifyToken = (authHeader) => {
+  const token = authHeader.split(" ")[1];
+  const decoded = jwt.verify(token, getJwtSecret(), { algorithms: ["HS256"] });
+  if (typeof decoded.userId !== "string" || !decoded.userId) {
+    throw new Error("Token has no userId");
+  }
+  return decoded;
+};
 
 // Middleware to strictly enforce valid JWT authentication
 export const requireAuth = (req, res, next) => {
@@ -13,8 +22,7 @@ export const requireAuth = (req, res, next) => {
       });
     }
 
-    const token = authHeader.split(" ")[1];
-    const decoded = jwt.verify(token, JWT_SECRET);
+    const decoded = verifyToken(authHeader);
 
     req.user = decoded;
     req.userId = decoded.userId;
@@ -27,18 +35,21 @@ export const requireAuth = (req, res, next) => {
   }
 };
 
-// Middleware to optionally extract user from JWT if present
+// Middleware for routes open to guests. No token means guest, but a token that is invalid or
+// expired is rejected: treating it as a guest would silently save a user's chats as guest chats.
 export const optionalAuth = (req, res, next) => {
   try {
     const authHeader = req.headers.authorization;
     if (authHeader && authHeader.startsWith("Bearer ")) {
-      const token = authHeader.split(" ")[1];
-      const decoded = jwt.verify(token, JWT_SECRET);
+      const decoded = verifyToken(authHeader);
       req.user = decoded;
       req.userId = decoded.userId;
     }
   } catch {
-    // Ignore invalid optional tokens
+    return res.status(401).json({
+      success: false,
+      error: "Unauthorized: Invalid or expired token",
+    });
   }
   next();
 };

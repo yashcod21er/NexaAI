@@ -263,6 +263,8 @@
 .model-selector-btn {
   display: flex;
   align-items: center;
+  line-height: inherit;
+  text-align: left;
   gap: 6px;
   padding: 6px 12px;
   height: 36px;
@@ -1466,6 +1468,10 @@
 }
 
 .model-menu-item {
+  width: 100%;
+  text-align: left;
+  font-size: inherit;
+  line-height: inherit;
   display: flex;
   gap: 12px;
   padding: 10px 12px;
@@ -4064,11 +4070,32 @@
   color: #ececec;
   font-size: 0.94rem;
   font-weight: 500;
+  text-align: left;
+  line-height: 1.25;
   cursor: pointer;
   transition: background-color 0.15s ease, border-color 0.15s ease;
 }
 
-.chatgpt-social-btn:hover {
+.chatgpt-social-btn:disabled {
+  cursor: not-allowed;
+  color: #a3a3a3;
+}
+
+.chatgpt-social-btn:disabled .social-icon {
+  opacity: 0.55;
+}
+
+.chatgpt-social-soon {
+  margin-left: auto;
+  flex-shrink: 0;
+  padding: 2px 8px;
+  border: 1px solid #383838;
+  border-radius: 9999px;
+  font-size: 0.72rem;
+  color: #b4b4b4;
+}
+
+.chatgpt-social-btn:hover:not(:disabled) {
   background-color: rgba(255, 255, 255, 0.05);
   border-color: #4e4f5a;
 }
@@ -4593,6 +4620,20 @@
 
 /* 4. ULTRA-COMPACT SMARTPHONES (<= 480px) */
 @media (max-width: 480px) {
+  .model-dropdown-menu {
+    position: fixed;
+    top: 56px;
+    left: 12px;
+    right: 12px;
+    width: auto;
+  }
+
+  .chatgpt-social-btn {
+    padding: 0 12px;
+    gap: 10px;
+    font-size: 0.86rem;
+  }
+
   .landing-navbar {
     width: calc(100% - 16px);
     padding: 6px 12px;

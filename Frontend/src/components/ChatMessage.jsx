@@ -1,83 +1,14 @@
-import { useState, useEffect, useRef } from "react";
-import ReactMarkdown from "react-markdown";
-import remarkGfm from "remark-gfm";
-import {
-  Copy,
-  Check,
-  RotateCcw,
-  ThumbsUp,
-  ThumbsDown,
-  Sparkles,
-  FileText,
-  FileCode,
-  FileSpreadsheet,
-  File,
-  X,
-  Maximize2,
-} from "lucide-react";
+import { Suspense, lazy, memo, useState, useEffect, useRef } from "react";
+import { Copy, Check, RotateCcw, X } from "lucide-react";
 import NexaLogo from "./NexaLogo";
+import PlainText from "./PlainText";
+import { FileInfo } from "./ChatInput";
+import { loadMarkdown } from "../services/chunks";
 
-// Format bytes into readable string
-const formatFileSize = (bytes) => {
-  if (!bytes) return "0 B";
-  if (bytes < 1024) return bytes + " B";
-  if (bytes < 1024 * 1024) return (bytes / 1024).toFixed(1) + " KB";
-  return (bytes / (1024 * 1024)).toFixed(1) + " MB";
-};
-
-// Choose appropriate Lucide icon by file extension
-const getFileIcon = (filename) => {
-  const ext = filename?.split(".").pop()?.toLowerCase() || "";
-  if (["js", "jsx", "ts", "tsx", "py", "html", "css", "c", "cpp", "java", "json", "sql", "sh"].includes(ext)) {
-    return <FileCode size={16} className="attachment-icon-code" />;
-  }
-  if (["csv", "xlsx", "xls"].includes(ext)) {
-    return <FileSpreadsheet size={16} className="attachment-icon-sheet" />;
-  }
-  if (["pdf", "txt", "md", "doc", "docx"].includes(ext)) {
-    return <FileText size={16} className="attachment-icon-text" />;
-  }
-  return <File size={16} className="attachment-icon-file" />;
-};
-
-// ChatGPT Styled Code Block with Header and Copy Code Button
-function CodeBlock({ inline, className, children, ...props }) {
-  const match = /language-(\w+)/.exec(className || "");
-  const language = match ? match[1] : "";
-  const codeText = String(children).replace(/\n$/, "");
-  const [copied, setCopied] = useState(false);
-
-  const handleCopy = () => {
-    navigator.clipboard.writeText(codeText);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 2000);
-  };
-
-  if (!inline && (match || String(children).includes("\n"))) {
-    return (
-      <div className="chatgpt-codeblock">
-        <div className="codeblock-header">
-          <span className="codeblock-lang">{language || "code"}</span>
-          <button type="button" className="copy-code-btn" onClick={handleCopy}>
-            {copied ? <Check size={13} className="copied" /> : <Copy size={13} />}
-            <span>{copied ? "Copied!" : "Copy code"}</span>
-          </button>
-        </div>
-        <pre className="codeblock-pre">
-          <code className={className} {...props}>
-            {codeText}
-          </code>
-        </pre>
-      </div>
-    );
-  }
-
-  return (
-    <code className="inline-code" {...props}>
-      {children}
-    </code>
-  );
-}
+// Falls back to plain text if the chunk cannot be fetched
+const MarkdownContent = lazy(() =>
+  loadMarkdown().catch(() => ({ default: PlainText }))
+);
 
 /**
  * Custom hook to type out theory character-by-character while displaying code blocks instantly
@@ -173,213 +104,183 @@ function useTheoryTypewriter(fullText, isStreaming) {
   return { outputText, isTyping: isTyping || isStreaming };
 }
 
-export default function ChatMessage({ message, onRegenerate }) {
-  const [copied, setCopied] = useState(false);
-  const [liked, setLiked] = useState(false);
-  const [disliked, setDisliked] = useState(false);
-  const [lightboxImage, setLightboxImage] = useState(null);
+export function CopyButton({ text, label, showLabel = false }) {
+  const [status, setStatus] = useState("idle"); // "idle" | "copied" | "failed"
+  const timerRef = useRef(null);
 
-  const sender = (message.sender || message.role || "user").toLowerCase();
-  const isUser = sender === "user";
-  const rawText = message.content || message.message || "";
-  const attachments = message.attachments || [];
+  useEffect(() => () => clearTimeout(timerRef.current), []);
 
-  // Apply theory-only typewriter effect for assistant responses
-  const { outputText, isTyping } = useTheoryTypewriter(
-    rawText,
-    Boolean(message.isStreaming)
-  );
-
-  const handleCopy = () => {
-    navigator.clipboard.writeText(rawText);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 2000);
-  };
-
-  const handleLike = () => {
-    setLiked(!liked);
-    if (disliked) setDisliked(false);
-  };
-
-  const handleDislike = () => {
-    setDisliked(!disliked);
-    if (liked) setLiked(false);
-  };
-
-  // Close image lightbox on ESC key
-  useEffect(() => {
-    const handleKeyDown = (e) => {
-      if (e.key === "Escape") setLightboxImage(null);
-    };
-    if (lightboxImage) {
-      window.addEventListener("keydown", handleKeyDown);
+  const handleCopy = async () => {
+    let next = "copied";
+    try {
+      await navigator.clipboard.writeText(text);
+    } catch {
+      next = "failed"; // Permission denied, or not a secure context
     }
-    return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [lightboxImage]);
+    setStatus(next);
+    clearTimeout(timerRef.current);
+    timerRef.current = setTimeout(() => setStatus("idle"), 2000);
+  };
 
-  if (isUser) {
-    return (
-      <>
-        <div className="chatgpt-message-row user-row animate-fade-in">
-          <div className="user-message-bubble">
-            {/* Attached media / documents */}
-            {attachments.length > 0 && (
-              <div className="message-attachments-container">
-                {/* Images grid */}
-                {attachments.filter((a) => a.isImage && a.dataUrl).length > 0 && (
-                  <div className="message-images-grid">
-                    {attachments
-                      .filter((a) => a.isImage && a.dataUrl)
-                      .map((att, idx) => (
-                        <div
-                          key={att.id || idx}
-                          className="message-image-card"
-                          onClick={() => setLightboxImage(att)}
-                          title="Click to view full image"
-                        >
-                          <img
-                            src={att.dataUrl}
-                            alt={att.name || "Attachment"}
-                            className="message-image-thumb"
-                          />
-                          <div className="image-zoom-overlay">
-                            <Maximize2 size={16} />
-                          </div>
-                        </div>
-                      ))}
-                  </div>
-                )}
+  const currentLabel = { idle: label, copied: "Copied", failed: "Could not copy" }[status];
 
-                {/* File chips (PDF, Code, Text, etc.) */}
-                {attachments.filter((a) => !a.isImage).length > 0 && (
-                  <div className="message-files-list">
-                    {attachments
-                      .filter((a) => !a.isImage)
-                      .map((att, idx) => (
-                        <div key={att.id || idx} className="message-file-chip">
-                          <div className="file-chip-icon">
-                            {getFileIcon(att.name)}
-                          </div>
-                          <div className="file-chip-info">
-                            <span className="file-chip-name" title={att.name}>
-                              {att.name}
-                            </span>
-                            <span className="file-chip-size">
-                              {formatFileSize(att.size)}
-                            </span>
-                          </div>
-                        </div>
-                      ))}
-                  </div>
-                )}
-              </div>
-            )}
-
-            {/* User prompt text */}
-            {rawText && <p className="user-text">{rawText}</p>}
-          </div>
-        </div>
-
-        {/* Image Lightbox Modal */}
-        {lightboxImage && (
-          <div
-            className="image-lightbox-backdrop"
-            onClick={() => setLightboxImage(null)}
-          >
-            <div
-              className="image-lightbox-wrapper"
-              onClick={(e) => e.stopPropagation()}
-            >
-              <div className="image-lightbox-header">
-                <span className="lightbox-filename">{lightboxImage.name}</span>
-                <button
-                  type="button"
-                  className="lightbox-close-btn"
-                  onClick={() => setLightboxImage(null)}
-                  title="Close preview"
-                >
-                  <X size={18} />
-                </button>
-              </div>
-              <div className="image-lightbox-body">
-                <img
-                  src={lightboxImage.dataUrl}
-                  alt={lightboxImage.name}
-                  className="lightbox-full-img"
-                />
-              </div>
-            </div>
-          </div>
-        )}
-      </>
-    );
-  }
-
-  // Assistant / NexaAI Message (Exact ChatGPT Markdown & Layout)
   return (
-    <div className="chatgpt-message-row assistant-row animate-fade-in">
-      <div className="assistant-content-container">
-        {/* Assistant Avatar Icon */}
-        <div className="assistant-avatar-icon" title="NexaAI">
-          <NexaLogo size={18} showTile={false} glow={false} />
-        </div>
-
-        {/* Markdown Rendered Content with Theory-Only Typing */}
-        <div className="assistant-markdown-body">
-          <ReactMarkdown
-            remarkPlugins={[remarkGfm]}
-            components={{
-              code: CodeBlock,
-            }}
-          >
-            {outputText}
-          </ReactMarkdown>
-          {isTyping && <span className="typing-cursor" />}
-        </div>
-
-        {/* ChatGPT Bottom Action Bar */}
-        {!isTyping && rawText && (
-          <div className="message-action-toolbar">
-            <button
-              type="button"
-              className="action-icon-btn"
-              onClick={handleCopy}
-              title={copied ? "Copied" : "Copy response"}
-            >
-              {copied ? <Check size={15} className="copied" /> : <Copy size={15} />}
-            </button>
-
-            <button
-              type="button"
-              className={`action-icon-btn ${liked ? "active" : ""}`}
-              onClick={handleLike}
-              title="Good response"
-            >
-              <ThumbsUp size={15} />
-            </button>
-
-            <button
-              type="button"
-              className={`action-icon-btn ${disliked ? "active" : ""}`}
-              onClick={handleDislike}
-              title="Bad response"
-            >
-              <ThumbsDown size={15} />
-            </button>
-
-            {onRegenerate && (
-              <button
-                type="button"
-                className="action-icon-btn"
-                onClick={onRegenerate}
-                title="Regenerate response"
-              >
-                <RotateCcw size={15} />
-              </button>
-            )}
-          </div>
-        )}
-      </div>
-    </div>
+    <button
+      type="button"
+      className={showLabel ? "nx-msg-copy" : "nx-icon-btn"}
+      onClick={handleCopy}
+      title={currentLabel}
+      aria-label={currentLabel}
+    >
+      {status === "copied" ? (
+        <Check size={15} aria-hidden="true" />
+      ) : status === "failed" ? (
+        <X size={15} aria-hidden="true" />
+      ) : (
+        <Copy size={15} aria-hidden="true" />
+      )}
+      {showLabel && <span>{currentLabel}</span>}
+    </button>
   );
 }
+
+// Native modal dialog: traps focus, closes on Escape and returns focus when closed
+function ImagePreview({ image, onClose }) {
+  const dialogRef = useRef(null);
+
+  useEffect(() => {
+    const dialog = dialogRef.current;
+    if (!dialog.open) dialog.showModal();
+  }, []);
+
+  const name = image.name || "Attached image";
+  const close = () => dialogRef.current.close();
+
+  return (
+    <dialog
+      ref={dialogRef}
+      className="nx-msg-preview"
+      aria-label={name}
+      onClose={onClose}
+      onClick={(e) => {
+        if (e.target === e.currentTarget) close(); // The backdrop
+      }}
+    >
+      <div className="nx-msg-preview-inner">
+        <div className="nx-msg-preview-bar">
+          <span className="nx-msg-preview-name">{name}</span>
+          <button type="button" className="nx-icon-btn" onClick={close} title="Close" aria-label="Close">
+            <X size={18} aria-hidden="true" />
+          </button>
+        </div>
+        <img src={image.dataUrl} alt={name} className="nx-msg-preview-img" />
+      </div>
+    </dialog>
+  );
+}
+
+function UserMessage({ text, attachments }) {
+  const [preview, setPreview] = useState(null);
+
+  const images = attachments.filter((a) => a.isImage && a.dataUrl);
+  const files = attachments.filter((a) => !(a.isImage && a.dataUrl));
+
+  return (
+    <article className="nx-msg nx-msg--user" aria-label="You">
+      {images.length > 0 && (
+        <ul className="nx-msg-images">
+          {images.map((att, idx) => (
+            <li key={att.id || idx}>
+              <button
+                type="button"
+                className="nx-msg-image"
+                onClick={() => setPreview(att)}
+                aria-label={`View ${att.name || "attached image"}`}
+              >
+                <img src={att.dataUrl} alt="" />
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+
+      {files.length > 0 && (
+        <ul className="nx-msg-files">
+          {files.map((att, idx) => (
+            <li key={att.id || idx} className="nx-msg-file">
+              <FileInfo file={att} />
+            </li>
+          ))}
+        </ul>
+      )}
+
+      {text && <p className="nx-msg-user-text">{text}</p>}
+
+      {preview && <ImagePreview image={preview} onClose={() => setPreview(null)} />}
+    </article>
+  );
+}
+
+function AssistantMessage({ text, isStreaming, onRegenerate }) {
+  const { outputText, isTyping } = useTheoryTypewriter(text, isStreaming);
+
+  return (
+    <article className="nx-msg nx-msg--assistant" aria-label="NexaAI">
+      <div className="nx-msg-author" aria-hidden="true">
+        <NexaLogo size={18} showTile={false} glow={false} />
+        <span>NexaAI</span>
+      </div>
+
+      {isTyping && !outputText ? (
+        // Announced by the status region in ChatArea
+        <div className="nx-msg-waiting" aria-hidden="true">
+          <span />
+          <span />
+          <span />
+        </div>
+      ) : (
+        <div className={`nx-msg-md ${isTyping ? "nx-msg-md--typing" : ""}`}>
+          <Suspense fallback={<PlainText>{outputText}</PlainText>}>
+            <MarkdownContent>{outputText}</MarkdownContent>
+          </Suspense>
+        </div>
+      )}
+
+      {!isTyping && text && (
+        <div className="nx-msg-actions">
+          <CopyButton text={text} label="Copy reply" />
+          {onRegenerate && (
+            <button
+              type="button"
+              className="nx-icon-btn"
+              onClick={onRegenerate}
+              title="Regenerate reply"
+              aria-label="Regenerate reply"
+            >
+              <RotateCcw size={15} aria-hidden="true" />
+            </button>
+          )}
+        </div>
+      )}
+    </article>
+  );
+}
+
+function ChatMessage({ message, onRegenerate }) {
+  const sender = (message.sender || message.role || "user").toLowerCase();
+  const text = message.content || message.message || "";
+
+  if (sender === "user") {
+    return <UserMessage text={text} attachments={message.attachments || []} />;
+  }
+  return (
+    <AssistantMessage
+      text={text}
+      isStreaming={Boolean(message.isStreaming)}
+      onRegenerate={onRegenerate}
+    />
+  );
+}
+
+// Earlier messages do not re-render while a reply streams in
+export default memo(ChatMessage);

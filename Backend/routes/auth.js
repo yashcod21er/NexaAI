@@ -1,12 +1,13 @@
+import { randomUUID } from "node:crypto";
 import express from "express";
 import bcrypt from "bcryptjs";
 import jwt from "jsonwebtoken";
 import mongoose from "mongoose";
 import User from "../models/user.js";
+import { getJwtSecret } from "../config/jwt.js";
 import { requireAuth } from "../utils/authMiddleware.js";
 
 const router = express.Router();
-const JWT_SECRET = process.env.JWT_SECRET || "nexaai_default_secret_jwt_key_2026";
 
 // High-speed in-memory user cache & fallback store when database is connecting/reconnecting
 const memUsers = new Map(); // normalizedEmail -> user object
@@ -16,22 +17,22 @@ const isDbConnected = () => mongoose.connection.readyState === 1;
 
 // Helper to generate JWT token (30 days validity)
 const generateToken = (payload) => {
-  return jwt.sign(payload, JWT_SECRET, { expiresIn: "30d" });
+  return jwt.sign(payload, getJwtSecret(), { expiresIn: "30d" });
 };
 
 // 1. User Registration
 router.post("/register", async (req, res) => {
   try {
-    const { name, email, password } = req.body;
+    const { name, email, password } = req.body ?? {};
 
     // Validate fields
-    if (!name || !name.trim()) {
+    if (typeof name !== "string" || !name.trim()) {
       return res.status(400).json({ success: false, error: "Name is required" });
     }
-    if (!email || !email.trim()) {
+    if (typeof email !== "string" || !email.trim()) {
       return res.status(400).json({ success: false, error: "Email is required" });
     }
-    if (!password || password.length < 6) {
+    if (typeof password !== "string" || password.length < 6) {
       return res.status(400).json({
         success: false,
         error: "Password must be at least 6 characters long",
@@ -65,7 +66,7 @@ router.post("/register", async (req, res) => {
     const hashedPassword = await bcrypt.hash(password, salt);
 
     // Create unique userId
-    const userId = `user_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
+    const userId = `user_${randomUUID()}`;
     const userData = {
       userId,
       name: name.trim(),
@@ -78,6 +79,12 @@ router.post("/register", async (req, res) => {
       try {
         savedUser = await User.create(userData);
       } catch (err) {
+        if (err.code === 11000) {
+          return res.status(409).json({
+            success: false,
+            error: "An account with this email already exists. Please log in.",
+          });
+        }
         console.warn("DB user create failed, saving in memory:", err.message);
       }
     }
@@ -114,9 +121,9 @@ router.post("/register", async (req, res) => {
 // 2. User Login
 router.post("/login", async (req, res) => {
   try {
-    const { email, password } = req.body;
+    const { email, password } = req.body ?? {};
 
-    if (!email || !password) {
+    if (typeof email !== "string" || typeof password !== "string" || !email.trim() || !password) {
       return res.status(400).json({
         success: false,
         error: "Email and password are required",

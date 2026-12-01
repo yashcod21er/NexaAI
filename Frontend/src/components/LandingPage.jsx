@@ -230,7 +230,7 @@ export async function* getOpenAIStreamResponse(history, prompt) {
     },
     {
       q: "Can I switch between the Showcase Website and the ChatGPT App anytime?",
-      a: "Yes! There is a two-way view switcher. Click 'Launch App' from any button on the website, or click 'Showcase Website' in the top header of the ChatGPT conversation workspace.",
+      a: "Click 'Launch App' from any button on the website to open the chat workspace.",
     },
   ];
 
@@ -377,8 +377,8 @@ export async function* getOpenAIStreamResponse(history, prompt) {
           <span className={`hero-status-dot ${backendOnline ? "online" : "connecting"}`} />
           <span>
             {backendOnline
-              ? "Connected to MongoDB Atlas (nexaai.nmfwild.mongodb.net)"
-              : "Connecting to Backend Pipeline (http://localhost:5000)..."}
+              ? "Connected to the NexaAI backend"
+              : "Connecting to the NexaAI backend..."}
           </span>
         </motion.div>
       </motion.section>
@@ -618,7 +618,7 @@ export async function* getOpenAIStreamResponse(history, prompt) {
           <span className="section-badge">Model Intelligence Matrix</span>
           <h2 className="section-title">Speed Meets Cognitive Depth</h2>
           <p className="section-subtext">
-            Compare benchmark metrics between NexaAI 4.0 Dual-Core and conventional architectures.
+            Illustrative figures for comparison only, not measured benchmarks.
           </p>
         </div>
 

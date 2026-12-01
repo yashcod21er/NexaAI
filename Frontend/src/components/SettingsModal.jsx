@@ -1,7 +1,266 @@
-import { useState, useEffect } from "react";
-import { motion, AnimatePresence } from "framer-motion";
-import { X, Sliders, Database, Cpu, Trash2, Sparkles, ShieldCheck, Palette, Check, Layers } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { X } from "lucide-react";
 import NexaLogo from "./NexaLogo";
+import { LOGO_VARIANTS, readLogoVariant, saveLogoVariant } from "../constants/logoVariants";
+import "../styles/settings.css";
+
+const TABS = [
+  { id: "general", label: "General" },
+  { id: "appearance", label: "Appearance" },
+  { id: "data", label: "Data" },
+];
+
+const MODELS = [
+  { id: "nexa-4", name: "NexaAI", hint: "Best for most questions" },
+  { id: "gemini-3.6", name: "Gemini 3.6 Flash", hint: "Tries Gemini 3.6 Flash first" },
+];
+
+// Elements Tab stops at, in order. A radio group is one stop: its checked radio.
+const getTabStops = (root) =>
+  [...root.querySelectorAll("button:not(:disabled), input:not(:disabled)")].filter(
+    (el) => el.tabIndex >= 0 && (el.type !== "radio" || el.checked)
+  );
+
+function GeneralPanel({ currentModel, onSelectModel, backendOnline }) {
+  return (
+    <>
+      <fieldset className="nx-set-group">
+        <legend className="nx-set-label">Model</legend>
+        <div className="nx-set-options">
+          {MODELS.map((model) => (
+            <label key={model.id} className="nx-set-option">
+              <input
+                type="radio"
+                className="nx-set-radio"
+                name="nx-set-model"
+                value={model.id}
+                checked={currentModel === model.id}
+                onChange={() => onSelectModel(model.id)}
+              />
+              <span className="nx-set-option-text">
+                <span>{model.name}</span>
+                <span className="nx-set-hint">{model.hint}</span>
+              </span>
+            </label>
+          ))}
+        </div>
+      </fieldset>
+
+      <div className="nx-set-row">
+        <span className="nx-set-label">Server status</span>
+        <span className={backendOnline ? "nx-set-online" : "nx-set-offline"} role="status">
+          {backendOnline ? "Online" : "Offline"}
+        </span>
+      </div>
+    </>
+  );
+}
+
+function AppearancePanel() {
+  const [logoVariant, setLogoVariant] = useState(readLogoVariant);
+
+  const selectLogo = (id) => {
+    setLogoVariant(id);
+    saveLogoVariant(id);
+  };
+
+  return (
+    <fieldset className="nx-set-group">
+      <legend className="nx-set-label">Logo</legend>
+      <p className="nx-set-hint">Saved in this browser.</p>
+      <div className="nx-set-logos">
+        {Object.values(LOGO_VARIANTS).map(({ id, name }) => (
+          <label key={id} className="nx-set-logo">
+            <NexaLogo size={36} showTile={false} variant={id} />
+            <span className="nx-set-logo-name">
+              <input
+                type="radio"
+                className="nx-set-radio"
+                name="nx-set-logo"
+                value={id}
+                checked={logoVariant === id}
+                onChange={() => selectLogo(id)}
+              />
+              {name}
+            </span>
+          </label>
+        ))}
+      </div>
+    </fieldset>
+  );
+}
+
+function DataPanel({ deleteState, onAsk, onCancel, onConfirm }) {
+  const askRef = useRef(null);
+  const wasAsking = useRef(false);
+
+  // Cancelling removes the focused button, so put focus back where it came from
+  useEffect(() => {
+    if (wasAsking.current && deleteState === "idle") askRef.current?.focus();
+    wasAsking.current = deleteState === "ask";
+  }, [deleteState]);
+
+  return (
+    <div className="nx-set-group">
+      <h3 className="nx-set-label">Delete all chats</h3>
+      <p className="nx-set-hint">Removes every chat listed in the sidebar.</p>
+
+      {deleteState === "idle" && (
+        <button
+          ref={askRef}
+          type="button"
+          className="nx-btn nx-btn--danger nx-set-delete"
+          onClick={onAsk}
+        >
+          Delete all chats
+        </button>
+      )}
+
+      {deleteState === "ask" && (
+        <div className="nx-set-confirm" role="group" aria-labelledby="nx-set-confirm-text">
+          <p id="nx-set-confirm-text">Delete all chats? This can’t be undone.</p>
+          <div className="nx-set-actions">
+            <button type="button" className="nx-btn nx-btn--secondary" onClick={onCancel} autoFocus>
+              Cancel
+            </button>
+            <button type="button" className="nx-btn nx-btn--danger" onClick={onConfirm}>
+              Delete all chats
+            </button>
+          </div>
+        </div>
+      )}
+
+      <p className="nx-set-hint" role="status">
+        {deleteState === "busy" ? "Deleting chats…" : ""}
+      </p>
+    </div>
+  );
+}
+
+// Mounted only while open, so focus is captured and returned with its lifetime
+function SettingsDialog({ activeTab, onSelectTab, onClose, children }) {
+  const panelRef = useRef(null);
+  const closeRef = useRef(null);
+  const onCloseRef = useRef(onClose);
+
+  useEffect(() => {
+    onCloseRef.current = onClose;
+  });
+
+  useEffect(() => {
+    const opener = document.activeElement;
+    closeRef.current?.focus();
+
+    const handleKeyDown = (e) => {
+      if (e.key === "Escape") {
+        // Captured here so the sidebar drawer underneath stays open
+        e.stopPropagation();
+        onCloseRef.current();
+        return;
+      }
+      if (e.key !== "Tab") return;
+
+      const panel = panelRef.current;
+      const stops = getTabStops(panel);
+      const first = stops[0];
+      const last = stops[stops.length - 1];
+      const active = document.activeElement;
+      const outside = active === panel || !panel.contains(active);
+
+      if (e.shiftKey && (outside || active === first)) {
+        e.preventDefault();
+        last?.focus();
+      } else if (!e.shiftKey && (outside || active === last)) {
+        e.preventDefault();
+        first?.focus();
+      }
+    };
+
+    document.addEventListener("keydown", handleKeyDown, true);
+    return () => {
+      document.removeEventListener("keydown", handleKeyDown, true);
+      if (opener?.isConnected) opener.focus?.();
+    };
+  }, []);
+
+  const handleTabKeyDown = (e) => {
+    const index = TABS.findIndex((tab) => tab.id === activeTab);
+    const next = {
+      ArrowRight: (index + 1) % TABS.length,
+      ArrowLeft: (index - 1 + TABS.length) % TABS.length,
+      Home: 0,
+      End: TABS.length - 1,
+    }[e.key];
+    if (next === undefined) return;
+    e.preventDefault();
+    onSelectTab(TABS[next].id);
+    document.getElementById(`nx-set-tab-${TABS[next].id}`)?.focus();
+  };
+
+  return (
+    <div
+      className="nx-overlay nx-set-overlay"
+      onMouseDown={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+    >
+      <div
+        ref={panelRef}
+        className="nx-set-dialog"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="nx-set-title"
+        tabIndex={-1}
+      >
+        <header className="nx-set-header">
+          <h2 id="nx-set-title" className="nx-set-title">
+            Settings
+          </h2>
+          <button
+            ref={closeRef}
+            type="button"
+            className="nx-icon-btn"
+            onClick={onClose}
+            aria-label="Close settings"
+          >
+            <X size={18} aria-hidden="true" />
+          </button>
+        </header>
+
+        <div className="nx-set-tabs" role="tablist" aria-label="Settings sections">
+          {TABS.map((tab) => {
+            const selected = tab.id === activeTab;
+            return (
+              <button
+                key={tab.id}
+                id={`nx-set-tab-${tab.id}`}
+                type="button"
+                role="tab"
+                className="nx-set-tab"
+                aria-selected={selected}
+                aria-controls="nx-set-panel"
+                tabIndex={selected ? 0 : -1}
+                onClick={() => onSelectTab(tab.id)}
+                onKeyDown={handleTabKeyDown}
+              >
+                {tab.label}
+              </button>
+            );
+          })}
+        </div>
+
+        <div
+          id="nx-set-panel"
+          className="nx-set-panel"
+          role="tabpanel"
+          aria-labelledby={`nx-set-tab-${activeTab}`}
+        >
+          {children}
+        </div>
+      </div>
+    </div>
+  );
+}
 
 export default function SettingsModal({
   isOpen,
@@ -12,325 +271,53 @@ export default function SettingsModal({
   onSelectModel,
 }) {
   const [activeTab, setActiveTab] = useState("general");
-  const [accent, setAccent] = useState("emerald");
-  const [logoVariant, setLogoVariant] = useState(() => {
-    try {
-      return localStorage.getItem("nexaai_logo_variant") || "prism";
-    } catch {
-      return "prism";
-    }
-  });
-
-  const accents = [
-    { id: "emerald", label: "Emerald (Default)", color: "#10a37f" },
-    { id: "cyan", label: "Neon Cyan", color: "#06b6d4" },
-    { id: "violet", label: "Ultra Violet", color: "#8b5cf6" },
-    { id: "amber", label: "Solar Amber", color: "#f59e0b" },
-  ];
-
-  const logoOptions = [
-    {
-      id: "prism",
-      title: "The Nexus Prism",
-      subtitle: "3-facet folded origami letterform with optical bevel depth & dual-core gradient.",
-      inspiration: "Linear & Raycast Inspired",
-      badge: "Flagship / Recommended",
-    },
-    {
-      id: "loop",
-      title: "The Quantum Core",
-      subtitle: "Continuous topological infinity loop mirroring neural synaptic computation.",
-      inspiration: "OpenAI & Perplexity Inspired",
-      badge: "Algorithmic",
-    },
-    {
-      id: "hex",
-      title: "The Hex Monolith",
-      subtitle: "Cybernetic isometric microchip polygon with high-contrast kinetic path cuts.",
-      inspiration: "Compiler & DeepTech Inspired",
-      badge: "Cybernetic",
-    },
-    {
-      id: "minimal",
-      title: "The Kinetic Monogram",
-      subtitle: "Ultra-pure dual monoliths bridged by a dynamic 45° supersonic vector blade.",
-      inspiration: "Supabase & Stripe Inspired",
-      badge: "Minimalist",
-    },
-  ];
-
-  const handleSelectLogo = (id) => {
-    setLogoVariant(id);
-    try {
-      localStorage.setItem("nexaai_logo_variant", id);
-      window.dispatchEvent(new Event("nexaai_logo_change"));
-    } catch (e) {
-      console.warn("Could not save logo preference:", e);
-    }
-  };
+  const [deleteState, setDeleteState] = useState("idle"); // "idle" | "ask" | "busy"
 
   if (!isOpen) return null;
 
+  // An unanswered confirmation never survives leaving the tab or the dialog
+  const dropConfirm = () => setDeleteState((state) => (state === "ask" ? "idle" : state));
+
+  const handleClose = () => {
+    dropConfirm();
+    onClose();
+  };
+
+  const handleSelectTab = (id) => {
+    dropConfirm();
+    setActiveTab(id);
+  };
+
+  const handleDeleteAll = async () => {
+    // The confirm buttons are about to go away: keep focus inside the dialog
+    document.getElementById("nx-set-tab-data")?.focus();
+    setDeleteState("busy");
+    try {
+      await onClearAllChats();
+    } finally {
+      setDeleteState("idle");
+      onClose();
+    }
+  };
+
   return (
-    <AnimatePresence>
-      <div className="modal-backdrop" onClick={onClose}>
-        <motion.div
-          className="settings-modal-dialog glass"
-          onClick={(e) => e.stopPropagation()}
-          initial={{ opacity: 0, scale: 0.94, y: 15 }}
-          animate={{ opacity: 1, scale: 1, y: 0 }}
-          exit={{ opacity: 0, scale: 0.94, y: 15 }}
-          transition={{ type: "spring", damping: 25, stiffness: 350 }}
-        >
-          {/* Header */}
-          <div className="modal-header">
-            <div className="modal-title-wrap">
-              <Sliders size={18} className="modal-title-icon" />
-              <h3>Settings & System Control</h3>
-            </div>
-            <motion.button
-              type="button"
-              className="modal-close-btn"
-              onClick={onClose}
-              whileHover={{ scale: 1.1, rotate: 90 }}
-              whileTap={{ scale: 0.9 }}
-            >
-              <X size={18} />
-            </motion.button>
-          </div>
-
-          {/* Modal Navigation Tabs */}
-          <div className="modal-tabs-bar">
-            <button
-              type="button"
-              className={`modal-tab-btn ${activeTab === "general" ? "active" : ""}`}
-              onClick={() => setActiveTab("general")}
-            >
-              <Sliders size={14} />
-              <span>General</span>
-            </button>
-            <button
-              type="button"
-              className={`modal-tab-btn ${activeTab === "branding" ? "active" : ""}`}
-              onClick={() => setActiveTab("branding")}
-            >
-              <Palette size={14} />
-              <span>Brand & Logo</span>
-            </button>
-            <button
-              type="button"
-              className={`modal-tab-btn ${activeTab === "models" ? "active" : ""}`}
-              onClick={() => setActiveTab("models")}
-            >
-              <Cpu size={14} />
-              <span>Models</span>
-            </button>
-            <button
-              type="button"
-              className={`modal-tab-btn ${activeTab === "database" ? "active" : ""}`}
-              onClick={() => setActiveTab("database")}
-            >
-              <Database size={14} />
-              <span>System & Data</span>
-            </button>
-          </div>
-
-          {/* Content Area */}
-          <div className="modal-body-content">
-            {activeTab === "general" && (
-              <motion.div
-                initial={{ opacity: 0, x: -10 }}
-                animate={{ opacity: 1, x: 0 }}
-                className="tab-panel"
-              >
-                <div className="setting-row">
-                  <div className="setting-info">
-                    <h4>Accent Tone</h4>
-                    <p>Customize the visual accent highlights across the UI</p>
-                  </div>
-                  <div className="accent-picker">
-                    {accents.map((item) => (
-                      <motion.button
-                        key={item.id}
-                        type="button"
-                        className={`accent-dot ${accent === item.id ? "selected" : ""}`}
-                        style={{ backgroundColor: item.color }}
-                        onClick={() => {
-                          setAccent(item.id);
-                          document.documentElement.style.setProperty("--accent-green", item.color);
-                        }}
-                        whileHover={{ scale: 1.2 }}
-                        whileTap={{ scale: 0.9 }}
-                        title={item.label}
-                      />
-                    ))}
-                  </div>
-                </div>
-
-                <div className="setting-row">
-                  <div className="setting-info">
-                    <h4>Streaming Typewriter Speed</h4>
-                    <p>Paces explanatory text smoothly while bypassing code blocks</p>
-                  </div>
-                  <span className="badge">14ms / char</span>
-                </div>
-
-                <div className="setting-row">
-                  <div className="setting-info">
-                    <h4>Interface Theme</h4>
-                    <p>High-contrast OpenAI Dark Obsidian theme</p>
-                  </div>
-                  <span className="badge">Obsidian Dark</span>
-                </div>
-              </motion.div>
-            )}
-
-            {/* BRAND & LOGO SELECTOR TAB */}
-            {activeTab === "branding" && (
-              <motion.div
-                initial={{ opacity: 0, x: -10 }}
-                animate={{ opacity: 1, x: 0 }}
-                className="tab-panel"
-              >
-                <div className="branding-header-banner">
-                  <div className="banner-left">
-                    <NexaLogo size={42} showTile={true} glow={true} variant={logoVariant} />
-                    <div>
-                      <h4 className="banner-title">100% Vector SVG Architecture</h4>
-                      <p className="banner-desc">
-                        Razor-sharp mathematical geometry with zero raster compression or AI airbrush artifacts.
-                      </p>
-                    </div>
-                  </div>
-                </div>
-
-                <div className="logo-cards-grid">
-                  {logoOptions.map((opt) => {
-                    const isSelected = logoVariant === opt.id;
-                    return (
-                      <motion.div
-                        key={opt.id}
-                        className={`logo-option-card ${isSelected ? "selected" : ""}`}
-                        onClick={() => handleSelectLogo(opt.id)}
-                        whileHover={{ scale: 1.02 }}
-                        whileTap={{ scale: 0.98 }}
-                      >
-                        <div className="logo-card-top">
-                          <span className={`logo-card-badge ${opt.id === "prism" ? "flagship" : ""}`}>
-                            {opt.badge}
-                          </span>
-                          {isSelected && (
-                            <div className="logo-card-check">
-                              <Check size={14} />
-                            </div>
-                          )}
-                        </div>
-
-                        <div className="logo-card-preview">
-                          <NexaLogo size={56} showTile={true} glow={isSelected} variant={opt.id} />
-                        </div>
-
-                        <div className="logo-card-info">
-                          <h5 className="logo-card-title">{opt.title}</h5>
-                          <span className="logo-card-inspire">{opt.inspiration}</span>
-                          <p className="logo-card-desc">{opt.subtitle}</p>
-                        </div>
-                      </motion.div>
-                    );
-                  })}
-                </div>
-              </motion.div>
-            )}
-
-            {activeTab === "models" && (
-              <motion.div
-                initial={{ opacity: 0, x: -10 }}
-                animate={{ opacity: 1, x: 0 }}
-                className="tab-panel"
-              >
-                <div className="model-cards-grid">
-                  <motion.div
-                    className={`model-option-card ${currentModel === "nexa-4" ? "selected" : ""}`}
-                    onClick={() => onSelectModel("nexa-4")}
-                    whileHover={{ scale: 1.02 }}
-                    whileTap={{ scale: 0.98 }}
-                  >
-                    <div className="card-top">
-                      <Sparkles size={18} className="model-icon nexa" />
-                      <span className="badge">Recommended</span>
-                    </div>
-                    <h5>NexaAI 4.0 Omni</h5>
-                    <p>High intelligence with streaming theory typewriter and instant code rendering.</p>
-                  </motion.div>
-
-                  <motion.div
-                    className={`model-option-card ${currentModel === "gemini-3.6" ? "selected" : ""}`}
-                    onClick={() => onSelectModel("gemini-3.6")}
-                    whileHover={{ scale: 1.02 }}
-                    whileTap={{ scale: 0.98 }}
-                  >
-                    <div className="card-top">
-                      <Cpu size={18} className="model-icon gemini" />
-                      <span className="badge fast">Lightning</span>
-                    </div>
-                    <h5>Gemini 3.6 Flash</h5>
-                    <p>Direct low-latency streaming optimized for rapid code generation & queries.</p>
-                  </motion.div>
-                </div>
-              </motion.div>
-            )}
-
-            {activeTab === "database" && (
-              <motion.div
-                initial={{ opacity: 0, x: -10 }}
-                animate={{ opacity: 1, x: 0 }}
-                className="tab-panel"
-              >
-                <div className="status-health-box">
-                  <div className="health-row">
-                    <span className="label">MongoDB Cluster:</span>
-                    <span className="val healthy">
-                      <ShieldCheck size={14} /> nexaai.nmfwild.mongodb.net
-                    </span>
-                  </div>
-                  <div className="health-row">
-                    <span className="label">Backend Status:</span>
-                    <span className={`val ${backendOnline ? "healthy" : "warning"}`}>
-                      {backendOnline ? "Online & Synchronized" : "Reconnecting..."}
-                    </span>
-                  </div>
-                  <div className="health-row">
-                    <span className="label">Streaming Engine:</span>
-                    <span className="val healthy">HTTP/SSE Active</span>
-                  </div>
-                </div>
-
-                <div className="danger-zone">
-                  <div className="setting-info">
-                    <h4>Clear Local & Thread Cache</h4>
-                    <p>Permanently remove current conversation history</p>
-                  </div>
-                  <motion.button
-                    type="button"
-                    className="danger-btn"
-                    onClick={() => {
-                      if (window.confirm("Clear all conversations and reset state?")) {
-                        onClearAllChats();
-                        onClose();
-                      }
-                    }}
-                    whileHover={{ scale: 1.03 }}
-                    whileTap={{ scale: 0.97 }}
-                  >
-                    <Trash2 size={14} />
-                    <span>Clear All Chats</span>
-                  </motion.button>
-                </div>
-              </motion.div>
-            )}
-          </div>
-        </motion.div>
-      </div>
-    </AnimatePresence>
+    <SettingsDialog activeTab={activeTab} onSelectTab={handleSelectTab} onClose={handleClose}>
+      {activeTab === "general" && (
+        <GeneralPanel
+          currentModel={currentModel}
+          onSelectModel={onSelectModel}
+          backendOnline={backendOnline}
+        />
+      )}
+      {activeTab === "appearance" && <AppearancePanel />}
+      {activeTab === "data" && (
+        <DataPanel
+          deleteState={deleteState}
+          onAsk={() => setDeleteState("ask")}
+          onCancel={() => setDeleteState("idle")}
+          onConfirm={handleDeleteAll}
+        />
+      )}
+    </SettingsDialog>
   );
 }

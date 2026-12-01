@@ -1,0 +1,167 @@
+/* Log in / create account page */
+
+/* Covers the app; also used alone as the loading fallback */
+.nx-auth-page {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  display: flex;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding:
+    max(var(--sp-5), env(safe-area-inset-top))
+    max(var(--sp-4), env(safe-area-inset-right))
+    max(var(--sp-5), env(safe-area-inset-bottom))
+    max(var(--sp-4), env(safe-area-inset-left));
+  background: var(--bg);
+  color: var(--text);
+}
+
+/* Auto margins centre the column but never clip it when it is taller than the screen */
+.nx-auth-column {
+  width: 100%;
+  min-width: 0;
+  max-width: 360px;
+  margin: auto;
+}
+
+.nx-auth-brand { margin-bottom: var(--sp-6); }
+
+.nx-auth-heading {
+  font-size: var(--fs-xl);
+  font-weight: 600;
+  line-height: 1.25;
+}
+
+.nx-auth-intro {
+  margin-top: var(--sp-2);
+  color: var(--text-2);
+  font-size: var(--fs-base);
+}
+
+.nx-auth-form {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-4);
+  margin-top: var(--sp-5);
+}
+
+.nx-auth-alert {
+  padding: var(--sp-3);
+  border: 1px solid var(--danger);
+  border-radius: var(--r-md);
+  background: var(--danger-soft);
+  font-size: var(--fs-sm);
+  overflow-wrap: anywhere;
+}
+
+/* Fields */
+.nx-auth-label {
+  display: block;
+  margin-bottom: var(--sp-2);
+  font-size: var(--fs-sm);
+  font-weight: 500;
+}
+
+.nx-auth-control { position: relative; }
+
+.nx-auth-input {
+  display: block;
+  width: 100%;
+  height: 44px;
+  padding: 0 var(--sp-3);
+  border: 1px solid var(--text-3);
+  border-radius: var(--r-md);
+  background: var(--surface);
+  font-size: var(--fs-base);
+  transition: border-color var(--ease);
+}
+.nx-auth-input:hover:not(:read-only) { border-color: var(--text-2); }
+.nx-auth-input:focus-visible {
+  border-color: var(--accent-text);
+  outline-offset: -1px;
+}
+.nx-auth-input[aria-invalid="true"]:not(:read-only) { border-color: var(--danger); }
+.nx-auth-input[aria-invalid="true"]:focus-visible { outline-color: var(--danger); }
+.nx-auth-input:read-only { color: var(--text-2); }
+
+/* Keep the field surface when the browser fills it in */
+.nx-auth-input:-webkit-autofill {
+  box-shadow: inset 0 0 0 44px var(--surface);
+  -webkit-text-fill-color: var(--text);
+  caret-color: var(--text);
+}
+
+.nx-auth-input--password { padding-right: var(--sp-7); }
+.nx-auth-input--password::-ms-reveal { display: none; }
+
+.nx-auth-reveal {
+  position: absolute;
+  top: 0;
+  right: 0;
+  width: 44px;
+  height: 44px;
+}
+.nx-auth-reveal:hover:not(:disabled) { background: transparent; }
+.nx-auth-reveal:focus-visible { outline-offset: -4px; }
+
+.nx-auth-note {
+  margin-top: var(--sp-2);
+  color: var(--text-2);
+  font-size: var(--fs-sm);
+}
+.nx-auth-note--error { color: var(--danger); }
+
+/* Actions */
+.nx-auth-submit {
+  width: 100%;
+  min-height: 44px;
+  margin-top: var(--sp-2);
+  font-size: var(--fs-base);
+}
+.nx-auth-submit:disabled { opacity: 0.8; }
+
+.nx-auth-switch {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  column-gap: var(--sp-2);
+  margin-top: var(--sp-3);
+  color: var(--text-2);
+  font-size: var(--fs-sm);
+}
+
+.nx-auth-guest {
+  margin-top: var(--sp-3);
+  padding-top: var(--sp-3);
+  border-top: 1px solid var(--line);
+}
+
+.nx-auth-link {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  border-radius: var(--r-sm);
+  color: var(--accent-text);
+  font-size: var(--fs-sm);
+  font-weight: 500;
+  text-align: left;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  transition: color var(--ease);
+}
+.nx-auth-link:hover:not(:disabled) { color: var(--text); }
+.nx-auth-link:disabled { opacity: 0.5; }
+.nx-auth-link--quiet { color: var(--text-2); }
+
+/* 16px stops iOS from zooming into the field */
+@media (max-width: 768px), (pointer: coarse) {
+  .nx-auth-input { font-size: 1rem; }
+}
+
+/* Short screens, such as a phone in landscape */
+@media (max-height: 560px) {
+  .nx-auth-brand { margin-bottom: var(--sp-4); }
+}

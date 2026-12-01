@@ -1,16 +1,35 @@
-import { useState, useEffect, useCallback } from "react";
+import { Suspense, lazy, useState, useEffect, useCallback, useRef } from "react";
 import Sidebar from "./components/Sidebar";
 import ChatArea from "./components/ChatArea";
-import SettingsModal from "./components/SettingsModal";
-import AuthModal from "./components/AuthModal";
-import AuthPage from "./components/AuthPage";
-import { api } from "./services/api";
-import "./App.css";
+import ChunkLoadError from "./components/ChunkLoadError";
+import { api, createThreadId, AUTH_EXPIRED_EVENT } from "./services/api";
+import { loadAuthPage, loadSettings, preloadChunks } from "./services/chunks";
+import "./styles/auth.css"; // Also styles the Suspense fallback
+
+const lazyScreen = (load) =>
+  lazy(() => load().catch(() => ({ default: ChunkLoadError })));
+
+const SettingsModal = lazyScreen(loadSettings);
+const AuthPage = lazyScreen(loadAuthPage);
+
+// Thread history of the logged-in user, or null if the session changed meanwhile
+const fetchThreads = async () => {
+  const token = api.getStoredToken();
+  let threads = [];
+  try {
+    const res = await api.getThreads();
+    if (res?.success && Array.isArray(res.threads)) threads = res.threads;
+    // An expired token is served as a guest (empty list): make sure we are still logged in
+    if (threads.length === 0) await api.getMe();
+  } catch (err) {
+    console.warn("Could not load threads:", err);
+  }
+  return api.getStoredToken() === token ? threads : null;
+};
 
 export default function App() {
   const [currentUser, setCurrentUser] = useState(api.getStoredUser());
   const [authMode, setAuthMode] = useState(null); // "login" | "signup" | null
-  const [isAuthModalOpen, setIsAuthModalOpen] = useState(false);
   const [threads, setThreads] = useState([]);
   const [activeThreadId, setActiveThreadId] = useState(null);
   const [activeThread, setActiveThread] = useState(null);
@@ -21,67 +40,77 @@ export default function App() {
     typeof window !== "undefined" ? window.innerWidth > 768 : true
   );
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
+  // Stays mounted after first use so it keeps its tab
+  const [settingsMounted, setSettingsMounted] = useState(false);
   const [currentModel, setCurrentModel] = useState("nexa-4");
 
-  const activeUserId = currentUser?.userId || "guest_user";
+  const selectRequestRef = useRef(0);
 
-  // Check backend server status
-  const checkHealth = useCallback(async () => {
-    try {
-      const res = await api.getStatus();
-      setBackendOnline(res?.status === "online");
-    } catch {
-      setBackendOnline(false);
-    }
+  useEffect(() => {
+    preloadChunks();
   }, []);
 
-  // Fetch thread history for the active user
-  const loadThreads = useCallback(async (userId = activeUserId) => {
-    if (!userId || userId === "guest_user") {
-      setThreads([]);
-      return;
-    }
-    try {
-      const res = await api.getThreads(userId);
-      if (res?.success && Array.isArray(res.threads)) {
-        setThreads(res.threads);
-      } else {
-        setThreads([]);
-      }
-    } catch (err) {
-      console.warn("Could not load threads:", err);
-      setThreads([]);
-    }
-  }, [activeUserId]);
-
-  // Initial load: verify session and load threads
+  // Poll backend server status
   useEffect(() => {
+    const checkHealth = () =>
+      api.getStatus().then((res) => setBackendOnline(res?.status === "online"));
+
     checkHealth();
-
-    const verifySession = async () => {
-      const user = await api.getMe();
-      if (user?.userId) {
-        setCurrentUser(user);
-        loadThreads(user.userId);
-      } else {
-        setCurrentUser(null);
-        setThreads([]);
-      }
-    };
-
-    verifySession();
     const interval = setInterval(checkHealth, 30000);
     return () => clearInterval(interval);
-  }, [checkHealth, loadThreads]);
+  }, []);
 
-  // Reload threads when currentUser changes (clear immediately if logged out)
+  // Verify the stored session on load
   useEffect(() => {
-    if (currentUser?.userId) {
-      loadThreads(currentUser.userId);
-    } else {
+    let cancelled = false;
+    const token = api.getStoredToken();
+
+    api.getMe().then((user) => {
+      const current = api.getStoredToken();
+      // Skip if unmounted, or if the user logged in or out while we were waiting
+      if (cancelled || (current && current !== token)) return;
+      if (current && user?.userId) {
+        setCurrentUser(user);
+      } else {
+        setCurrentUser(null);
+        if (token) setThreads([]);
+      }
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  // Load thread history for the logged-in user
+  const refreshThreads = useCallback(async () => {
+    const loaded = await fetchThreads();
+    if (loaded) setThreads(loaded);
+  }, []);
+
+  const userId = currentUser?.userId;
+  useEffect(() => {
+    if (!userId) return;
+    let cancelled = false;
+    fetchThreads().then((loaded) => {
+      if (loaded && !cancelled) setThreads(loaded);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [userId]);
+
+  // The backend rejected our token: drop to guest mode, keep what is on screen
+  useEffect(() => {
+    const handleExpired = () => {
+      setCurrentUser(null);
       setThreads([]);
-    }
-  }, [currentUser, loadThreads]);
+      setActiveThreadId(null);
+      setActiveThread(null);
+    };
+    window.addEventListener(AUTH_EXPIRED_EVENT, handleExpired);
+    return () => window.removeEventListener(AUTH_EXPIRED_EVENT, handleExpired);
+  }, []);
 
   // Hash routing for #login and #signup pages
   useEffect(() => {
@@ -110,6 +139,17 @@ export default function App() {
     }
   };
 
+  // Start a fresh conversation
+  const handleNewChat = useCallback(() => {
+    selectRequestRef.current += 1; // Drop any thread load still in flight
+    setActiveThreadId(null);
+    setActiveThread(null);
+    setMessages([]);
+    if (window.innerWidth <= 768) {
+      setIsSidebarOpen(false);
+    }
+  }, []);
+
   // Global Keyboard Shortcuts (Alt+N for new chat)
   useEffect(() => {
     const handleKeydown = (e) => {
@@ -120,17 +160,21 @@ export default function App() {
     };
     window.addEventListener("keydown", handleKeydown);
     return () => window.removeEventListener("keydown", handleKeydown);
-  }, []);
+  }, [handleNewChat]);
 
   // Load a specific thread
   const handleSelectThread = async (id) => {
     if (!id || id === activeThreadId) return;
+
+    const request = ++selectRequestRef.current;
+    const previousId = activeThreadId;
 
     try {
       setIsLoading(true);
       setActiveThreadId(id);
 
       const res = await api.getThread(id);
+      if (request !== selectRequestRef.current) return;
       if (res?.success && res.thread) {
         setActiveThread(res.thread);
         setMessages(res.thread.messages || []);
@@ -140,18 +184,29 @@ export default function App() {
       }
     } catch (err) {
       console.error("Failed to load thread:", err);
+      if (request !== selectRequestRef.current) return;
+      if (err.status === 404 || err.status === 401) {
+        // Gone, or not accessible to this user: never leave its id active
+        if (err.status === 404) {
+          setThreads((prev) => prev.filter((t) => (t.threadId || t._id) !== id));
+        }
+        setActiveThreadId(null);
+        setActiveThread(null);
+        setMessages([
+          {
+            _id: `notice_${Date.now()}`,
+            sender: "nexaai",
+            role: "model",
+            content: `${err.message}`,
+            timestamp: new Date().toISOString(),
+          },
+        ]);
+      } else {
+        // Temporary failure: the previous conversation is still on screen
+        setActiveThreadId(previousId);
+      }
     } finally {
-      setIsLoading(false);
-    }
-  };
-
-  // Start a fresh conversation
-  const handleNewChat = () => {
-    setActiveThreadId(null);
-    setActiveThread(null);
-    setMessages([]);
-    if (window.innerWidth <= 768) {
-      setIsSidebarOpen(false);
+      if (request === selectRequestRef.current) setIsLoading(false);
     }
   };
 
@@ -171,22 +226,23 @@ export default function App() {
 
   // Clear all threads
   const handleClearAllChats = async () => {
-    try {
-      for (const t of threads) {
-        const id = t.threadId || t._id;
-        await api.deleteThread(id);
+    const remaining = [];
+    for (const t of threads) {
+      try {
+        await api.deleteThread(t.threadId || t._id);
+      } catch (err) {
+        console.error("Failed to delete thread:", err);
+        if (err.status === 401) return; // Session expired: already back in guest mode
+        remaining.push(t);
       }
-      setThreads([]);
-      handleNewChat();
-    } catch (err) {
-      console.error("Failed to clear threads:", err);
     }
+    setThreads(remaining);
+    handleNewChat();
   };
 
   // Handle successful login or registration
   const handleAuthSuccess = (user) => {
     setCurrentUser(user);
-    loadThreads(user.userId);
     handleCloseAuth();
   };
 
@@ -202,7 +258,7 @@ export default function App() {
   const handleSendMessage = async (userText, attachments = []) => {
     if ((!userText && (!attachments || attachments.length === 0)) || isLoading) return;
 
-    const targetThreadId = activeThreadId || `thread_${Date.now()}`;
+    const targetThreadId = activeThreadId || createThreadId();
     if (!activeThreadId) {
       setActiveThreadId(targetThreadId);
     }
@@ -231,99 +287,85 @@ export default function App() {
     setMessages((prev) => [...prev, optimisticUserMsg, optimisticAiMsg]);
     setIsLoading(true);
 
-    try {
-      await api.sendMessageStream({
-        threadId: targetThreadId,
-        message: userText || "",
-        attachments: attachments || [],
-        userId: activeUserId,
-        onChunk: (chunk) => {
-          setMessages((prev) =>
-            prev.map((msg) =>
-              msg._id === assistantMsgId
-                ? {
-                    ...msg,
-                    content: msg.content + chunk,
-                    message: (msg.message || "") + chunk,
-                  }
-                : msg
-            )
-          );
-        },
-        onDone: (data) => {
-          setIsLoading(false);
-          setMessages((prev) =>
-            prev.map((msg) =>
-              msg._id === assistantMsgId
-                ? {
-                    ...msg,
-                    content: msg.content || data?.fullReply || "I received your message, but no content was returned. Please try asking again.",
-                    message: msg.message || data?.fullReply || "I received your message, but no content was returned. Please try asking again.",
-                    isStreaming: false,
-                  }
-                : msg
-            )
-          );
-          if (currentUser?.userId) {
-            loadThreads(currentUser.userId);
-          } else {
-            // In guest mode, add thread to local sidebar for current session only
-            const displayTitle = userText
-              ? (userText.slice(0, 30) + (userText.length > 30 ? "..." : ""))
-              : (attachments[0]?.name ? `File: ${attachments[0].name}` : "New Chat");
-
-            setThreads((prev) => {
-              const exists = prev.some((t) => (t.threadId || t._id) === targetThreadId);
-              if (!exists) {
-                return [
-                  {
-                    threadId: targetThreadId,
-                    _id: targetThreadId,
-                    userId: "guest_user",
-                    title: displayTitle,
-                    updatedAt: new Date().toISOString(),
-                  },
-                  ...prev,
-                ];
-              }
-              return prev;
-            });
-          }
-        },
-        onError: (err) => {
-          setIsLoading(false);
-          setMessages((prev) =>
-            prev.map((msg) =>
-              msg._id === assistantMsgId
-                ? {
-                    ...msg,
-                    content: `Error: ${err.message || "Failed to reach server"}`,
-                    isStreaming: false,
-                  }
-                : msg
-            )
-          );
-        },
-      });
-    } catch (err) {
-      console.error("Chat error:", err);
-      setIsLoading(false);
+    const updateAiMessage = (update) =>
       setMessages((prev) =>
-        prev.map((msg) =>
-          msg._id === assistantMsgId
-            ? {
-                ...msg,
-                content: `Connection error: ${err.message || "Failed to reach server"}. Make sure the backend is running at http://localhost:5000`,
-                isStreaming: false,
-              }
-            : msg
-        )
+        prev.map((msg) => (msg._id === assistantMsgId ? { ...msg, ...update(msg) } : msg))
       );
-    }
+
+    // Calls exactly one of onDone / onError
+    await api.sendMessageStream({
+      threadId: targetThreadId,
+      message: userText || "",
+      attachments: attachments || [],
+      model: currentModel,
+      onChunk: (chunk) => {
+        updateAiMessage((msg) => ({
+          content: msg.content + chunk,
+          message: (msg.message || "") + chunk,
+        }));
+      },
+      onDone: (data) => {
+        setIsLoading(false);
+        updateAiMessage((msg) => {
+          const reply =
+            msg.content ||
+            data?.fullReply ||
+            "I received your message, but no content was returned. Please try asking again.";
+          return { content: reply, message: reply, isStreaming: false };
+        });
+
+        // Follow the server if it stored the conversation under another id
+        const savedThreadId = data?.threadId || targetThreadId;
+        if (savedThreadId !== targetThreadId) {
+          setActiveThreadId((prev) => (prev === targetThreadId ? savedThreadId : prev));
+        }
+
+        if (currentUser?.userId) {
+          refreshThreads();
+        } else {
+          // In guest mode, add thread to local sidebar for current session only
+          const displayTitle = userText
+            ? (userText.slice(0, 30) + (userText.length > 30 ? "..." : ""))
+            : (attachments[0]?.name ? `File: ${attachments[0].name}` : "New Chat");
+
+          setThreads((prev) => {
+            const exists = prev.some((t) => (t.threadId || t._id) === savedThreadId);
+            if (!exists) {
+              return [
+                {
+                  threadId: savedThreadId,
+                  _id: savedThreadId,
+                  userId: "guest_user",
+                  title: displayTitle,
+                  updatedAt: new Date().toISOString(),
+                },
+                ...prev,
+              ];
+            }
+            return prev;
+          });
+        }
+      },
+      onError: (err) => {
+        setIsLoading(false);
+        if (err.status === 404) {
+          // Not our thread (any more): the next message starts a new conversation
+          setActiveThreadId((prev) => (prev === targetThreadId ? null : prev));
+          setActiveThread(null);
+        }
+        // Keep any partial reply and add the error below it
+        updateAiMessage((msg) => {
+          const hint = err.status === 404 ? " Send your message again to start a new one." : "";
+          const notice = `${err.message || "Failed to reach server"}${hint}`;
+          const text = msg.content ? `${msg.content}\n\n${notice}` : notice;
+          return { content: text, message: text, isStreaming: false };
+        });
+      },
+    });
   };
 
   return (
-    <div className="chatgpt-app-container">
+    <div className="nx-app">
       {/* Sidebar with Motion */}
       <Sidebar
         threads={threads}
@@ -334,7 +376,10 @@ export default function App() {
         isOpen={isSidebarOpen}
         onToggleSidebar={() => setIsSidebarOpen(!isSidebarOpen)}
         backendOnline={backendOnline}
-        onOpenSettings={() => setIsSettingsOpen(true)}
+        onOpenSettings={() => {
+          setSettingsMounted(true);
+          setIsSettingsOpen(true);
+        }}
         currentUser={currentUser}
         onOpenAuth={(mode) => handleOpenAuth(mode || "login")}
         onLogout={handleLogout}
@@ -356,34 +401,33 @@ export default function App() {
       />
 
       {/* Settings Modal Dialog */}
-      <SettingsModal
-        isOpen={isSettingsOpen}
-        onClose={() => setIsSettingsOpen(false)}
-        backendOnline={backendOnline}
-        onClearAllChats={handleClearAllChats}
-        currentModel={currentModel}
-        onSelectModel={setCurrentModel}
-      />
-
-      {/* Dedicated ChatGPT-Style Full-Screen Login & Signup Page */}
-      {authMode && (
-        <AuthPage
-          initialMode={authMode}
-          onSwitchMode={(newMode) => {
-            setAuthMode(newMode);
-            window.location.hash = newMode;
-          }}
-          onAuthSuccess={handleAuthSuccess}
-          onBack={handleCloseAuth}
-        />
+      {settingsMounted && (
+        <Suspense fallback={isSettingsOpen ? <div className="nx-overlay" /> : null}>
+          <SettingsModal
+            isOpen={isSettingsOpen}
+            onClose={() => setIsSettingsOpen(false)}
+            backendOnline={backendOnline}
+            onClearAllChats={handleClearAllChats}
+            currentModel={currentModel}
+            onSelectModel={setCurrentModel}
+          />
+        </Suspense>
       )}
 
-      {/* Fallback Auth Modal */}
-      <AuthModal
-        isOpen={isAuthModalOpen}
-        onClose={() => setIsAuthModalOpen(false)}
-        onAuthSuccess={handleAuthSuccess}
-      />
+      {/* Full-screen log in and sign up page */}
+      {authMode && (
+        <Suspense fallback={<div className="nx-auth-page" aria-busy="true" />}>
+          <AuthPage
+            initialMode={authMode}
+            onSwitchMode={(newMode) => {
+              setAuthMode(newMode);
+              window.location.hash = newMode;
+            }}
+            onAuthSuccess={handleAuthSuccess}
+            onBack={handleCloseAuth}
+          />
+        </Suspense>
+      )}
     </div>
   );
 }

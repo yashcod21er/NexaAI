@@ -1,32 +1,30 @@
-// Logo Concepts for NexaAI:
-// 1. "nexus-prism" - Modern isometric 3-facet folded 'N' with optical depth & linear gradient (Linear/Resend inspired)
-// 2. "neural-loop" - Continuous looping geometric ribbon (OpenAI / Perplexity inspired)
-// 3. "quantum-hex" - Hexagonal compiler monolith with negative space kinetic 'N'
-// 4. "kinetic-minimal" - Clean dual-pill monolith with supersonic 45° blade bridge (Stripe/Supabase inspired)
-
+// Logo marks the user can choose between, and how the choice is stored
 export const LOGO_VARIANTS = {
-  prism: {
-    id: "prism",
-    name: "The Nexus Prism (Recommended)",
-    subtitle: "Folded isometric geometry with optical depth bevels",
-    tagline: "Linear & Raycast Inspired",
-  },
-  loop: {
-    id: "loop",
-    name: "The Quantum Core",
-    subtitle: "Continuous mathematical looping ribbon",
-    tagline: "OpenAI & Perplexity Inspired",
-  },
-  hex: {
-    id: "hex",
-    name: "The Hex Monolith",
-    subtitle: "Precision cybernetic hexagon with kinetic diagonal",
-    tagline: "Compiler & Modern AI Inspired",
-  },
-  minimal: {
-    id: "minimal",
-    name: "The Kinetic Monogram",
-    subtitle: "Pure minimalist dual monoliths with supersonic bridge",
-    tagline: "Supabase & Stripe Inspired",
-  },
+  prism: { id: "prism", name: "Fold" },
+  loop: { id: "loop", name: "Loop" },
+  hex: { id: "hex", name: "Hex" },
+  minimal: { id: "minimal", name: "Monogram" },
+};
+
+export const DEFAULT_LOGO_VARIANT = "prism";
+export const LOGO_CHANGE_EVENT = "nexaai_logo_change";
+
+const STORAGE_KEY = "nexaai_logo_variant";
+
+export const readLogoVariant = () => {
+  try {
+    const stored = localStorage.getItem(STORAGE_KEY);
+    return LOGO_VARIANTS[stored]?.id ?? DEFAULT_LOGO_VARIANT;
+  } catch {
+    return DEFAULT_LOGO_VARIANT;
+  }
+};
+
+export const saveLogoVariant = (id) => {
+  try {
+    localStorage.setItem(STORAGE_KEY, id);
+    window.dispatchEvent(new Event(LOGO_CHANGE_EVENT));
+  } catch (err) {
+    console.warn("Could not save logo preference:", err);
+  }
 };

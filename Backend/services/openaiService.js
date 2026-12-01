@@ -1,15 +1,18 @@
 import OpenAI from "openai";
-import "dotenv/config";
+import "../config/env.js";
 import { createRequire } from "module";
 import mammoth from "mammoth";
 
 const require = createRequire(import.meta.url);
 const { PDFParse } = require("pdf-parse");
 
-const openai = new OpenAI({
-    apiKey: process.env.GEMINI_API_KEY,
-    baseURL: "https://generativelanguage.googleapis.com/v1beta/openai/",
-});
+// Created on first use so a missing API key fails the request, not server startup
+let client = null;
+export const getClient = () =>
+    (client ??= new OpenAI({
+        apiKey: process.env.GEMINI_API_KEY,
+        baseURL: "https://generativelanguage.googleapis.com/v1beta/openai/",
+    }));
 
 // Helper to extract text from PDFs, Word documents, or code/text attachments
 const extractDocumentText = async (att) => {
@@ -135,13 +138,25 @@ const FAST_MODELS = [
     "gemini-flash-latest",
 ];
 
+// User-selectable models, mapped to the Gemini models to try first
+const PREFERRED_MODELS = new Map([
+    ["nexa-4", []],
+    ["gemini-3.6", ["gemini-3.6-flash"]],
+]);
+
+// Ordered list of Gemini models to try; unknown values use the default order
+export const resolveModelOrder = (model) => {
+    const preferred = PREFERRED_MODELS.get(model) ?? [];
+    return [...new Set([...preferred, ...FAST_MODELS])];
+};
+
 // Helper to create non-streaming completion with automatic fallback
-const createCompletionWithFallback = async (messages) => {
+const createCompletionWithFallback = async (messages, requestedModel) => {
     let lastError = null;
 
-    for (const model of FAST_MODELS) {
+    for (const model of resolveModelOrder(requestedModel)) {
         try {
-            const completion = await openai.chat.completions.create({
+            const completion = await getClient().chat.completions.create({
                 model,
                 messages,
             });
@@ -155,7 +170,7 @@ const createCompletionWithFallback = async (messages) => {
 };
 
 // Streaming Response Generator (Character-by-character / Token-by-token)
-export const getOpenAIStreamResponse = async (messages) => {
+export const getOpenAIStreamResponse = async (messages, { model: requestedModel, signal } = {}) => {
     const formatted = await formatMessages(messages);
     const systemMessage = {
         role: "system",
@@ -166,15 +181,16 @@ export const getOpenAIStreamResponse = async (messages) => {
     const conversation = [systemMessage, ...formatted];
     let lastError = null;
 
-    for (const model of FAST_MODELS) {
+    for (const model of resolveModelOrder(requestedModel)) {
         try {
-            const stream = await openai.chat.completions.create({
+            const stream = await getClient().chat.completions.create({
                 model,
                 messages: conversation,
                 stream: true,
-            });
+            }, { signal });
             return stream;
         } catch (err) {
+            if (signal?.aborted) throw err;
             lastError = err;
             console.warn(`Model ${model} stream failed (${err.message}), trying fallback...`);
         }
@@ -202,7 +218,7 @@ export const getOpenAIResponse = async (messages) => {
 };
 
 // Non-streaming NexaAI response (with custom persona / instructions)
-export const getNexaaiResponse = async (messages) => {
+export const getNexaaiResponse = async (messages, { model: requestedModel } = {}) => {
     try {
         const formatted = await formatMessages(messages);
         if (formatted.length === 0) {
@@ -215,7 +231,7 @@ export const getNexaaiResponse = async (messages) => {
                 "You are NexaAI, an advanced, highly knowledgeable, and friendly AI assistant. Give fast, clear, elegant, and helpful answers.",
         };
 
-        const reply = await createCompletionWithFallback([systemMessage, ...formatted]);
+        const reply = await createCompletionWithFallback([systemMessage, ...formatted], requestedModel);
         return { content: reply || "No response received from NexaAI." };
     } catch (error) {
         console.error("NexaAI Service Error:", error.message);

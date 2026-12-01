@@ -1,117 +1,240 @@
-import { useRef, useEffect, useState } from "react";
-import { motion, AnimatePresence } from "framer-motion";
-import {
-  ChevronDown,
-  PanelLeft,
-  SquarePen,
-  Share2,
-  Sparkles,
-  Code,
-  Compass,
-  Lightbulb,
-  Check,
-  CheckCircle,
-  Cpu,
-  Brain,
-  Zap,
-  Layers,
-  Search,
-  BookOpen,
-} from "lucide-react";
+import { useRef, useEffect, useId, useLayoutEffect, useState } from "react";
+import { ArrowDown, Check, ChevronDown, PanelLeft, SquarePen } from "lucide-react";
 import ChatMessage from "./ChatMessage";
 import ChatInput from "./ChatInput";
-import NexaLogo from "./NexaLogo";
+import "../styles/chat.css";
 
-const PROMPTS_DATA = {
-  All: [
-    {
-      icon: <Code size={18} className="icon-green" />,
-      title: "Express SSE Stream",
-      desc: "Write an Express.js production REST API with Server-Sent Events (SSE) streaming.",
-      text: "Write an Express.js production REST API with Server-Sent Events (SSE) streaming and error handling.",
-    },
-    {
-      icon: <Brain size={18} className="icon-purple" />,
-      title: "Explain Quantum Qubits",
-      desc: "Explain quantum computing and superposition to someone with classical computer knowledge.",
-      text: "Explain quantum computing, qubits, and superposition to someone who understands classical computers.",
-    },
-    {
-      icon: <Compass size={18} className="icon-blue" />,
-      title: "MongoDB vs PostgreSQL",
-      desc: "Compare MongoDB Atlas vs PostgreSQL for real-time high-throughput AI chat applications.",
-      text: "Compare MongoDB Atlas vs PostgreSQL for real-time high-throughput AI chat applications with streaming.",
-    },
-    {
-      icon: <Lightbulb size={18} className="icon-amber" />,
-      title: "Startup Launch Pitch",
-      desc: "Draft a high-converting ProductHunt launch pitch for an AI developer platform in 2026.",
-      text: "Draft a high-converting ProductHunt launch pitch for an AI developer platform in 2026.",
-    },
-  ],
-  Coding: [
-    {
-      icon: <Code size={18} className="icon-green" />,
-      title: "React Virtualized List",
-      desc: "Write a high-performance virtualized list custom hook in React with TypeScript.",
-      text: "Write a high-performance virtualized list custom hook in React with TypeScript.",
-    },
-    {
-      icon: <Zap size={18} className="icon-blue" />,
-      title: "Production Dockerfile",
-      desc: "Create a multi-stage Dockerfile for a Node.js + Vite production deployment.",
-      text: "Create a multi-stage Dockerfile for a Node.js + Vite production deployment.",
-    },
-    {
-      icon: <Layers size={18} className="icon-purple" />,
-      title: "WebSocket vs SSE",
-      desc: "Architect a real-time event pipeline comparing WebSockets vs SSE for LLM streaming.",
-      text: "Architect a real-time event pipeline comparing WebSockets vs Server-Sent Events for LLM streaming.",
-    },
-    {
-      icon: <Code size={18} className="icon-amber" />,
-      title: "Dijkstra's Algorithm",
-      desc: "Explain Dijkstra's shortest path algorithm with a fully commented Python implementation.",
-      text: "Explain Dijkstra's shortest path algorithm with a clean Python implementation and time complexity analysis.",
-    },
-  ],
-  Writing: [
-    {
-      icon: <Lightbulb size={18} className="icon-amber" />,
-      title: "Product Announcement",
-      desc: "Write a concise, high-converting product release notes email for developers.",
-      text: "Write a concise, high-converting product release notes email for developers.",
-    },
-    {
-      icon: <BookOpen size={18} className="icon-blue" />,
-      title: "Technical Deep-Dive",
-      desc: "Outline an in-depth technical article on sub-millisecond SSE token streaming.",
-      text: "Outline an in-depth technical article on sub-millisecond SSE token streaming and token buffering.",
-    },
-    {
-      icon: <Brain size={18} className="icon-purple" />,
-      title: "Investor Memo",
-      desc: "Draft a compelling seed-stage investor pitch memo for an AI devtool startup.",
-      text: "Draft a compelling seed-stage investor pitch memo for an AI devtool startup.",
-    },
-  ],
-  Research: [
-    {
-      icon: <Search size={18} className="icon-blue" />,
-      title: "LLM Reasoning Trends",
-      desc: "Summarize the state of test-time compute scaling and chain-of-thought distillation in 2026.",
-      text: "Summarize the state of test-time compute scaling and chain-of-thought distillation in 2026.",
-    },
-    {
-      icon: <Brain size={18} className="icon-purple" />,
-      title: "Vector Databases in 2026",
-      desc: "Evaluate HNSW indexing vs DiskANN for million-scale RAG retrieval systems.",
-      text: "Evaluate HNSW indexing vs DiskANN for million-scale RAG retrieval systems.",
-    },
-  ],
-};
+const MODELS = [
+  { id: "nexa-4", name: "NexaAI", desc: "Best for most questions" },
+  { id: "gemini-3.6", name: "Gemini 3.6 Flash", desc: "Tries Gemini 3.6 Flash first" },
+];
+
+// Each needs the user's own content, so it fills the composer instead of sending
+const STARTERS = [
+  {
+    title: "Summarise a document",
+    hint: "Attach a PDF, Word or text file",
+    text: "Summarise the attached document in a few bullet points, then list anything I need to act on.",
+  },
+  {
+    title: "Review my resume",
+    hint: "Attach it and name the role",
+    text: "Review the attached resume. Point out what is unclear or missing and suggest specific edits. I am applying for: ",
+  },
+  {
+    title: "Draft an email",
+    hint: "Say who it is for and what it should cover",
+    text: "Draft a short, polite email.\nIt is for: \nIt should say: ",
+  },
+  {
+    title: "Explain or fix code",
+    hint: "Paste the code below the prompt",
+    text: "Explain what this code does and fix any bugs you find:\n\n",
+  },
+];
+
+function ModelMenu({ currentModel, onSelectModel }) {
+  const [isOpen, setIsOpen] = useState(false);
+  const rootRef = useRef(null);
+  const buttonRef = useRef(null);
+  const menuRef = useRef(null);
+  const menuId = useId();
+
+  const selected = MODELS.find((m) => m.id === currentModel) || MODELS[0];
+
+  const close = () => {
+    setIsOpen(false);
+    buttonRef.current?.focus();
+  };
+
+  useEffect(() => {
+    if (!isOpen) return;
+    menuRef.current.querySelector('[aria-checked="true"]')?.focus();
+
+    const handlePointerDown = (e) => {
+      if (!rootRef.current?.contains(e.target)) setIsOpen(false);
+    };
+    document.addEventListener("pointerdown", handlePointerDown);
+    return () => document.removeEventListener("pointerdown", handlePointerDown);
+  }, [isOpen]);
+
+  const handleButtonKeyDown = (e) => {
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      e.preventDefault();
+      setIsOpen(true);
+    }
+  };
+
+  const handleMenuKeyDown = (e) => {
+    if (e.key === "Escape") {
+      e.preventDefault();
+      close();
+      return;
+    }
+    if (e.key === "Tab") {
+      close(); // The browser then moves focus on from the button
+      return;
+    }
+    const items = [...menuRef.current.querySelectorAll('[role="menuitemradio"]')];
+    const current = items.indexOf(document.activeElement);
+    const last = items.length - 1;
+    const target = {
+      ArrowDown: current === last ? 0 : current + 1,
+      ArrowUp: current <= 0 ? last : current - 1,
+      Home: 0,
+      End: last,
+    }[e.key];
+    if (target === undefined) return;
+    e.preventDefault();
+    items[target].focus();
+  };
+
+  return (
+    <div className="nx-chat-model" ref={rootRef}>
+      <button
+        ref={buttonRef}
+        type="button"
+        className="nx-chat-model-btn"
+        aria-label={`Model: ${selected.name}`}
+        aria-haspopup="menu"
+        aria-expanded={isOpen}
+        aria-controls={isOpen ? menuId : undefined}
+        onClick={() => setIsOpen(!isOpen)}
+        onKeyDown={handleButtonKeyDown}
+      >
+        <span className="nx-chat-model-name">{selected.name}</span>
+        <ChevronDown size={14} aria-hidden="true" />
+      </button>
+
+      {isOpen && (
+        <div
+          ref={menuRef}
+          id={menuId}
+          className="nx-chat-model-menu"
+          role="menu"
+          aria-label="Model"
+          onKeyDown={handleMenuKeyDown}
+        >
+          {MODELS.map((model) => (
+            <button
+              key={model.id}
+              type="button"
+              role="menuitemradio"
+              aria-checked={model.id === selected.id}
+              tabIndex={-1}
+              className="nx-chat-model-item"
+              onClick={() => {
+                onSelectModel?.(model.id);
+                close();
+              }}
+            >
+              <span className="nx-chat-model-item-text">
+                <span className="nx-chat-model-item-name">{model.name}</span>
+                <span className="nx-chat-model-item-desc">{model.desc}</span>
+              </span>
+              {model.id === selected.id && <Check size={16} aria-hidden="true" />}
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+// Scrollable message list that follows new content until the user scrolls up
+function MessageList({ thread, messages, isLoading, onSendMessage }) {
+  const scrollRef = useRef(null);
+  const contentRef = useRef(null);
+  const isFollowingRef = useRef(true);
+  const lastTopRef = useRef(0);
+  const [showJump, setShowJump] = useState(false);
+
+  const scrollToEnd = () => {
+    isFollowingRef.current = true;
+    scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
+  };
+
+  // A sent message or another conversation always starts at the end
+  const listKey = `${thread?.threadId || ""}|${messages[0]?._id || ""}|${messages.length}`;
+  useLayoutEffect(() => {
+    scrollToEnd();
+  }, [listKey]);
+
+  // Follows every height change: streamed text, images, code blocks, the on-screen keyboard
+  useEffect(() => {
+    const observer = new ResizeObserver(() => {
+      if (isFollowingRef.current) scrollToEnd();
+    });
+    observer.observe(scrollRef.current);
+    observer.observe(contentRef.current);
+    return () => observer.disconnect();
+  }, []);
+
+  const handleScroll = () => {
+    const el = scrollRef.current;
+    const gap = el.scrollHeight - el.scrollTop - el.clientHeight;
+    const movedUp = el.scrollTop < lastTopRef.current - 1;
+    lastTopRef.current = el.scrollTop;
+
+    if (gap <= 2) isFollowingRef.current = true;
+    else if (movedUp) isFollowingRef.current = false;
+    else if (gap <= 32) isFollowingRef.current = true;
+
+    setShowJump(!isFollowingRef.current && gap > 120);
+  };
+
+  // Resends the message the last reply answers, with its attachments
+  const lastIndex = messages.length - 1;
+  const source = messages.findLast((msg) => (msg.sender || msg.role) === "user");
+  const canRegenerate =
+    !isLoading && source && source !== messages[lastIndex] &&
+    Boolean(source.content || source.message || source.attachments?.length);
+  const regenerate = () =>
+    onSendMessage(source.content || source.message || "", source.attachments || []);
+
+  return (
+    <div className="nx-chat-log">
+      <div
+        ref={scrollRef}
+        className="nx-chat-scroll"
+        role="region"
+        aria-label="Conversation"
+        tabIndex={0}
+        onScroll={handleScroll}
+      >
+        <div ref={contentRef} className="nx-chat-column nx-chat-messages">
+          {messages.map((msg, idx) => (
+            <ChatMessage
+              key={msg._id || idx}
+              message={msg}
+              onRegenerate={idx === lastIndex && canRegenerate ? regenerate : null}
+            />
+          ))}
+        </div>
+      </div>
+
+      {showJump && (
+        <div className="nx-chat-column nx-chat-jump">
+          <button
+            type="button"
+            className="nx-icon-btn"
+            onClick={() => {
+              scrollToEnd();
+              scrollRef.current.focus({ preventScroll: true }); // This button disappears
+            }}
+            title="Go to the latest message"
+            aria-label="Go to the latest message"
+          >
+            <ArrowDown size={18} aria-hidden="true" />
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
 
 export default function ChatArea({
+  thread,
   messages = [],
   isLoading = false,
   onSendMessage,
@@ -123,335 +246,146 @@ export default function ChatArea({
   currentUser,
   onOpenAuth,
 }) {
-  const messagesEndRef = useRef(null);
-  const [modelDropdownOpen, setModelDropdownOpen] = useState(false);
-  const [activeCategory, setActiveCategory] = useState("All");
-  const [shareSuccess, setShareSuccess] = useState(false);
+  const inputRef = useRef(null);
+  const hasMessages = messages.length > 0;
+  const isReplying = isLoading && Boolean(messages.at(-1)?.isStreaming);
 
-  // Auto-scroll to bottom as new tokens arrive
-  useEffect(() => {
-    messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
-  }, [messages, isLoading]);
+  // Drop the unsent draft when the user logs out
+  const userId = currentUser?.userId || null;
+  const [session, setSession] = useState({ userId, draftKey: 0 });
+  if (session.userId !== userId) {
+    const isLogout = session.userId && !hasMessages;
+    setSession({ userId, draftKey: session.draftKey + (isLogout ? 1 : 0) });
+  }
 
-  const hasMessages = messages && messages.length > 0;
-
-  const handleShare = () => {
-    navigator.clipboard.writeText(window.location.href);
-    setShareSuccess(true);
-    setTimeout(() => setShareSuccess(false), 2000);
-  };
-
-  const modelLabels = {
-    "nexa-4": { name: "NexaAI 4.0 Omni", desc: "Dual Core Intelligence (Fast & Deep)" },
-    "gemini-3.6": { name: "Gemini 3.6 Flash", desc: "Ultra-low Latency Direct Stream" },
-  };
+  let status = "";
+  if (isReplying) status = "NexaAI is replying";
+  else if (isLoading) status = "Loading";
+  else if (messages.at(-1)?.isStreaming === false) status = "Reply finished";
 
   return (
-    <main className="chatgpt-main-viewport">
-      {/* Top Header */}
-      <header className="chatgpt-top-header">
-        <div className="header-left-actions">
+    <main className="nx-chat">
+      <header className="nx-chat-header">
+        <div className="nx-chat-header-group nx-chat-header-group--start">
           {!isSidebarOpen && (
             <>
-              <motion.button
+              <button
                 type="button"
-                className="header-icon-btn"
+                className="nx-icon-btn"
                 onClick={onToggleSidebar}
                 title="Open sidebar"
-                whileHover={{ scale: 1.08 }}
-                whileTap={{ scale: 0.92 }}
+                aria-label="Open sidebar"
               >
-                <PanelLeft size={19} />
-              </motion.button>
-              <motion.button
+                <PanelLeft size={18} aria-hidden="true" />
+              </button>
+              <button
                 type="button"
-                className="header-icon-btn"
+                className="nx-icon-btn"
                 onClick={onNewChat}
                 title="New chat"
-                whileHover={{ scale: 1.08 }}
-                whileTap={{ scale: 0.92 }}
+                aria-label="New chat"
               >
-                <SquarePen size={19} />
-              </motion.button>
+                <SquarePen size={18} aria-hidden="true" />
+              </button>
             </>
           )}
-
-          {/* Model Selector Dropdown with Framer Motion Popover */}
-          <div className="model-dropdown-container">
-            <motion.div
-              className="model-selector-btn"
-              onClick={() => setModelDropdownOpen(!modelDropdownOpen)}
-              whileHover={{ scale: 1.02 }}
-              whileTap={{ scale: 0.98 }}
-            >
-              <span className="model-name">
-                {modelLabels[currentModel]?.name || "NexaAI 4.0 Omni"}
-              </span>
-              <ChevronDown
-                size={14}
-                className={`chevron-icon ${modelDropdownOpen ? "open" : ""}`}
-              />
-            </motion.div>
-
-            <AnimatePresence>
-              {modelDropdownOpen && (
-                <motion.div
-                  className="model-dropdown-menu glass"
-                  initial={{ opacity: 0, y: -8, scale: 0.96 }}
-                  animate={{ opacity: 1, y: 0, scale: 1 }}
-                  exit={{ opacity: 0, y: -8, scale: 0.96 }}
-                  transition={{ duration: 0.15 }}
-                >
-                  <div
-                    className={`model-menu-item ${currentModel === "nexa-4" ? "active" : ""}`}
-                    onClick={() => {
-                      onSelectModel?.("nexa-4");
-                      setModelDropdownOpen(false);
-                    }}
-                  >
-                    <div className="item-icon-col">
-                      <Sparkles size={16} className="item-sparkle" />
-                    </div>
-                    <div className="item-text-col">
-                      <div className="item-header">
-                        <span className="item-title">NexaAI 4.0 Omni</span>
-                        {currentModel === "nexa-4" && <Check size={14} className="check-icon" />}
-                      </div>
-                      <span className="item-sub">Flagship intelligence with instant code rendering.</span>
-                    </div>
-                  </div>
-
-                  <div
-                    className={`model-menu-item ${currentModel === "gemini-3.6" ? "active" : ""}`}
-                    onClick={() => {
-                      onSelectModel?.("gemini-3.6");
-                      setModelDropdownOpen(false);
-                    }}
-                  >
-                    <div className="item-icon-col">
-                      <Cpu size={16} className="item-cpu" />
-                    </div>
-                    <div className="item-text-col">
-                      <div className="item-header">
-                        <span className="item-title">Gemini 3.6 Flash</span>
-                        {currentModel === "gemini-3.6" && <Check size={14} className="check-icon" />}
-                      </div>
-                      <span className="item-sub">Direct neural inference with ~190ms latency.</span>
-                    </div>
-                  </div>
-                </motion.div>
-              )}
-            </AnimatePresence>
-          </div>
+          <ModelMenu currentModel={currentModel} onSelectModel={onSelectModel} />
         </div>
 
-        <div className="header-right-actions">
-          {!currentUser ? (
-            <div className="header-auth-group">
-              <motion.button
-                type="button"
-                className="header-login-btn"
-                onClick={() => onOpenAuth?.("login")}
-                whileHover={{ scale: 1.04 }}
-                whileTap={{ scale: 0.96 }}
-              >
-                <span>Log in</span>
-              </motion.button>
-
-              <motion.button
-                type="button"
-                className="header-signup-btn"
-                onClick={() => onOpenAuth?.("signup")}
-                whileHover={{ scale: 1.04 }}
-                whileTap={{ scale: 0.96 }}
-              >
-                <span>Sign up</span>
-              </motion.button>
-            </div>
-          ) : (
-            <div
-              className="header-user-avatar"
-              title={`Logged in as ${currentUser.name} (${currentUser.email})`}
+        <div className="nx-chat-header-group">
+          {currentUser ? (
+            <span
+              className="nx-avatar"
+              role="img"
+              aria-label={`Logged in as ${currentUser.name || currentUser.email || "user"}`}
+              title={[currentUser.name, currentUser.email].filter(Boolean).join(", ")}
             >
-              <span>{currentUser.name ? currentUser.name.charAt(0).toUpperCase() : "U"}</span>
-            </div>
+              {currentUser.name ? currentUser.name.charAt(0).toUpperCase() : "U"}
+            </span>
+          ) : (
+            <>
+              <button
+                type="button"
+                className="nx-btn nx-btn--secondary"
+                onClick={() => onOpenAuth?.("login")}
+              >
+                Log in
+              </button>
+              <button
+                type="button"
+                className="nx-btn nx-btn--primary"
+                onClick={() => onOpenAuth?.("signup")}
+              >
+                Sign up
+              </button>
+            </>
           )}
-
-          <motion.button
-            type="button"
-            className="share-chat-btn"
-            title="Share chat link"
-            onClick={handleShare}
-            whileHover={{ scale: 1.04 }}
-            whileTap={{ scale: 0.96 }}
-          >
-            {shareSuccess ? (
-              <>
-                <CheckCircle size={15} className="copied" />
-                <span>Link Copied!</span>
-              </>
-            ) : (
-              <>
-                <Share2 size={15} />
-                <span>Share</span>
-              </>
-            )}
-          </motion.button>
         </div>
       </header>
 
-      {/* Main Viewport Content */}
-      <div className={`chatgpt-scroll-container ${!hasMessages ? "home-mode" : ""}`}>
-        {!hasMessages ? (
-          /* =========================================================
-             ChatGPT.com / Perplexity Style Center Home View
-             ========================================================= */
-          <div className="perplexity-home-container">
-            {/* Soft Ambient Radial Behind Home View */}
-            <div className="home-ambient-glow" />
-
-            {/* NexaAI Glowing Hero Emblem */}
-            <motion.div
-              className="home-hero-logo-wrap"
-              initial={{ opacity: 0, scale: 0.8, y: -10 }}
-              animate={{ opacity: 1, scale: 1, y: 0 }}
-              transition={{ duration: 0.45, ease: [0.16, 1, 0.3, 1] }}
-            >
-              <div className="home-hero-logo-halo" />
-              <NexaLogo size={64} glow={true} />
-            </motion.div>
-
-            <motion.div
-              className="home-hero-badge"
-              initial={{ opacity: 0, y: -12 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ delay: 0.05, duration: 0.35 }}
-            >
-              <Sparkles size={14} className="badge-sparkle" />
-              <span>NexaAI 4.0 Dual-Core Intelligence</span>
-            </motion.div>
-
-            <motion.h1
-              className="home-hero-title"
-              initial={{ opacity: 0, y: -10 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ delay: 0.12, duration: 0.4 }}
-            >
-              What can I help with today?
-            </motion.h1>
-
-            {/* Prominent Centered Chat Input Capsule */}
-            <motion.div
-              className="home-main-input-box"
-              initial={{ opacity: 0, scale: 0.98, y: 10 }}
-              animate={{ opacity: 1, scale: 1, y: 0 }}
-              transition={{ delay: 0.18, duration: 0.4 }}
-            >
-              <ChatInput
-                onSendMessage={onSendMessage}
-                isLoading={isLoading}
-                isHomeCenter={true}
-                placeholder="Ask anything, write code, or search the web..."
-              />
-            </motion.div>
-
-            {/* Perplexity-style Category Filter Tabs */}
-            <motion.div
-              className="home-category-tabs"
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1 }}
-              transition={{ delay: 0.25 }}
-            >
-              {["All", "Coding", "Writing", "Research"].map((cat) => (
-                <button
-                  key={cat}
-                  type="button"
-                  className={`home-category-pill ${activeCategory === cat ? "active" : ""}`}
-                  onClick={() => setActiveCategory(cat)}
-                >
-                  {cat}
-                </button>
-              ))}
-            </motion.div>
-
-            {/* Suggestion Prompt Cards Grid with Framer Motion Springs */}
-            <motion.div
-              className="home-suggestions-grid"
-              initial={{ opacity: 0, y: 15 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ delay: 0.3 }}
-            >
-              {(PROMPTS_DATA[activeCategory] || PROMPTS_DATA.All).map((item, idx) => (
-                <motion.button
-                  key={idx}
-                  type="button"
-                  className="home-suggestion-card glass glow-hover"
-                  onClick={() => onSendMessage(item.text)}
-                  whileHover={{ y: -3, scale: 1.01 }}
-                  whileTap={{ scale: 0.98 }}
-                >
-                  <div className="suggestion-card-header">
-                    <div className="suggestion-icon-wrap">{item.icon}</div>
-                    <span className="suggestion-card-title">{item.title}</span>
-                  </div>
-                  <p className="suggestion-card-desc">{item.desc}</p>
-                </motion.button>
-              ))}
-            </motion.div>
-
-            {/* Subtle bottom disclaimer */}
-            <div className="home-footer-disclaimer">
-              NexaAI 4.0 can make mistakes. Verify critical code and information.
-            </div>
-          </div>
+      <div className={`nx-chat-body ${hasMessages ? "" : "nx-chat-body--empty"}`}>
+        {hasMessages ? (
+          <>
+            <h1 className="nx-sr-only">{thread?.title || "Conversation"}</h1>
+            <MessageList
+              thread={thread}
+              messages={messages}
+              isLoading={isLoading}
+              onSendMessage={onSendMessage}
+            />
+          </>
         ) : (
-          /* =========================================================
-             Active Conversation Stream
-             ========================================================= */
-          <div className="chatgpt-conversation-stream">
-            {messages.map((msg, idx) => (
-              <ChatMessage
-                key={msg._id || idx}
-                message={msg}
-                onRegenerate={
-                  idx === messages.length - 1 && msg.sender !== "user"
-                    ? () => onSendMessage(messages[idx - 1]?.content || "")
-                    : null
-                }
-              />
-            ))}
-
-            {/* Thinking / Streaming Indicator */}
-            {isLoading && (
-              <motion.div
-                className="chatgpt-thinking-row"
-                initial={{ opacity: 0, y: 5 }}
-                animate={{ opacity: 1, y: 0 }}
-              >
-                <div className="thinking-avatar">
-                  <Sparkles size={15} />
-                </div>
-                <div className="thinking-bubble">
-                  <span className="thinking-dot" />
-                  <span className="thinking-dot" />
-                  <span className="thinking-dot" />
-                </div>
-              </motion.div>
-            )}
-
-            <div ref={messagesEndRef} />
+          <div className="nx-chat-column nx-chat-intro">
+            <h1>What are you working on?</h1>
           </div>
         )}
+
+        {hasMessages && isLoading && !isReplying && (
+          <p className="nx-chat-column nx-chat-note">Loading…</p>
+        )}
+
+        {/* One composer for both layouts, so a draft survives switching between them */}
+        <div className="nx-chat-column nx-chat-composer">
+          <ChatInput
+            key={session.draftKey}
+            ref={inputRef}
+            onSendMessage={onSendMessage}
+            isLoading={isLoading}
+            isHome={!hasMessages}
+          />
+        </div>
+
+        {!hasMessages && (
+          <div className="nx-chat-column nx-chat-starters">
+            {isLoading ? (
+              <p className="nx-chat-loading">Loading…</p>
+            ) : (
+              <ul>
+                {STARTERS.map((starter) => (
+                  <li key={starter.title}>
+                    <button
+                      type="button"
+                      className="nx-chat-starter"
+                      onClick={() => inputRef.current?.fill(starter.text)}
+                    >
+                      <span className="nx-chat-starter-title">{starter.title}</span>
+                      <span className="nx-chat-starter-hint">{starter.hint}</span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        )}
+
+        <p className="nx-chat-column nx-chat-note">
+          NexaAI can make mistakes. Check important information.
+        </p>
       </div>
 
-      {/* Docked Floating Capsule Input (Active when in conversation) */}
-      {hasMessages && (
-        <ChatInput
-          onSendMessage={onSendMessage}
-          isLoading={isLoading}
-          isHomeCenter={false}
-        />
-      )}
+      <div className="nx-sr-only" role="status">
+        {status}
+      </div>
     </main>
   );
 }

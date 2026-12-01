@@ -1,5 +1,6 @@
 import dns from "node:dns";
 import mongoose from "mongoose";
+import "./env.js";
 
 // Force IPv4 preference across all Node.js outbound connections to avoid IPv6 drops/timeouts
 try {
@@ -10,15 +11,31 @@ try {
 }
 
 let isConnecting = false;
+let warnedNoUri = false;
 
-const STANDARD_REPLICA_URI =
-  "mongodb://yashhogade6_db_user:QbPgp6PbO0LDRMNG@ac-2ljfdu9-shard-00-00.nmfwild.mongodb.net:27017,ac-2ljfdu9-shard-00-01.nmfwild.mongodb.net:27017,ac-2ljfdu9-shard-00-02.nmfwild.mongodb.net:27017/nexaai?ssl=true&replicaSet=atlas-2ljfdu-shard-0&authSource=admin&retryWrites=true&w=majority";
+// Ignores unset values and the non-URI placeholders from .env.example
+const readUri = (name) => {
+  const value = (process.env[name] || "").trim();
+  return /^mongodb(\+srv)?:\/\//.test(value) ? value : null;
+};
 
 const connectDB = async () => {
   if (isConnecting || mongoose.connection.readyState === 1) return mongoose.connection;
-  isConnecting = true;
 
-  const targetUri = process.env.MONGODB_URI || STANDARD_REPLICA_URI;
+  const fallbackUri = readUri("MONGODB_FALLBACK_URI");
+  const targetUri = readUri("MONGODB_URI") || fallbackUri;
+
+  if (!targetUri) {
+    if (!warnedNoUri) {
+      warnedNoUri = true;
+      console.warn(
+        "⚠️ MONGODB_URI is not set to a mongodb:// or mongodb+srv:// URI. Using in-memory storage: all data is lost on restart."
+      );
+    }
+    return null;
+  }
+
+  isConnecting = true;
 
   try {
     const conn = await mongoose.connect(targetUri, {
@@ -29,9 +46,9 @@ const connectDB = async () => {
     isConnecting = false;
     return conn;
   } catch (err) {
-    if (targetUri.includes("+srv")) {
+    if (fallbackUri && fallbackUri !== targetUri && targetUri.startsWith("mongodb+srv://")) {
       try {
-        const fallbackConn = await mongoose.connect(STANDARD_REPLICA_URI, {
+        const fallbackConn = await mongoose.connect(fallbackUri, {
           dbName: process.env.MONGODB_DB_NAME || "nexaai",
           serverSelectionTimeoutMS: 5000,
         });
@@ -44,7 +61,7 @@ const connectDB = async () => {
     }
 
     console.warn(`⚠️ MongoDB connection unavailable (${err.message}).`);
-    console.warn(`ℹ️ NexaAI is running smoothly with high-speed in-memory session storage.`);
+    console.warn(`ℹ️ Using in-memory storage until the database is reachable: data saved now is lost on restart.`);
     isConnecting = false;
 
     // Retry connection in background every 15 seconds without blocking the server

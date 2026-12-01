@@ -2,7 +2,6 @@ import { useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import {
   X,
-  Sparkles,
   Mail,
   Lock,
   User,
@@ -94,6 +93,9 @@ export default function AuthModal({ isOpen, onClose, onAuthSuccess }) {
       <div className="modal-backdrop" onClick={onClose}>
         <motion.div
           className="auth-modal-dialog glass"
+          role="dialog"
+          aria-modal="true"
+          aria-label={mode === "login" ? "Log in" : "Sign up"}
           onClick={(e) => e.stopPropagation()}
           initial={{ opacity: 0, scale: 0.94, y: 15 }}
           animate={{ opacity: 1, scale: 1, y: 0 }}
@@ -111,6 +113,7 @@ export default function AuthModal({ isOpen, onClose, onAuthSuccess }) {
               className="modal-close-btn"
               onClick={onClose}
               title="Close modal"
+              aria-label="Close"
             >
               <X size={18} />
             </button>
@@ -149,6 +152,7 @@ export default function AuthModal({ isOpen, onClose, onAuthSuccess }) {
             {error && (
               <motion.div
                 className="auth-alert-box error"
+                role="alert"
                 initial={{ opacity: 0, y: -6 }}
                 animate={{ opacity: 1, y: 0 }}
                 exit={{ opacity: 0, y: -6 }}
@@ -160,6 +164,7 @@ export default function AuthModal({ isOpen, onClose, onAuthSuccess }) {
             {successMsg && (
               <motion.div
                 className="auth-alert-box success"
+                role="status"
                 initial={{ opacity: 0, y: -6 }}
                 animate={{ opacity: 1, y: 0 }}
                 exit={{ opacity: 0, y: -6 }}
@@ -174,10 +179,11 @@ export default function AuthModal({ isOpen, onClose, onAuthSuccess }) {
           <form className="auth-form" onSubmit={handleSubmit}>
             {mode === "signup" && (
               <div className="auth-field">
-                <label className="auth-label">Full Name</label>
+                <label className="auth-label" htmlFor="auth-modal-name">Full Name</label>
                 <div className="auth-input-wrap">
                   <User size={16} className="auth-field-icon" />
                   <input
+                    id="auth-modal-name"
                     type="text"
                     className="auth-input"
                     placeholder="Enter your name"
@@ -190,10 +196,11 @@ export default function AuthModal({ isOpen, onClose, onAuthSuccess }) {
             )}
 
             <div className="auth-field">
-              <label className="auth-label">Email Address</label>
+              <label className="auth-label" htmlFor="auth-modal-email">Email Address</label>
               <div className="auth-input-wrap">
                 <Mail size={16} className="auth-field-icon" />
                 <input
+                  id="auth-modal-email"
                   type="email"
                   className="auth-input"
                   placeholder="name@example.com"
@@ -205,10 +212,11 @@ export default function AuthModal({ isOpen, onClose, onAuthSuccess }) {
             </div>
 
             <div className="auth-field">
-              <label className="auth-label">Password</label>
+              <label className="auth-label" htmlFor="auth-modal-password">Password</label>
               <div className="auth-input-wrap">
                 <Lock size={16} className="auth-field-icon" />
                 <input
+                  id="auth-modal-password"
                   type={showPassword ? "text" : "password"}
                   className="auth-input"
                   placeholder="At least 6 characters"
@@ -221,6 +229,7 @@ export default function AuthModal({ isOpen, onClose, onAuthSuccess }) {
                   className="password-toggle-btn"
                   onClick={() => setShowPassword(!showPassword)}
                   title={showPassword ? "Hide password" : "Show password"}
+                  aria-label={showPassword ? "Hide password" : "Show password"}
                 >
                   {showPassword ? <EyeOff size={16} /> : <Eye size={16} />}
                 </button>

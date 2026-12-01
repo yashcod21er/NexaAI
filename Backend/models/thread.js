@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import mongoose from "mongoose";
 
 const messageSchema = new mongoose.Schema({
@@ -53,7 +54,8 @@ messageSchema.pre("validate", function () {
 const threadSchema = new mongoose.Schema({
     threadId: {
         type: String,
-        default: () => new mongoose.Types.ObjectId().toString(),
+        // ObjectIds are predictable; thread ids act as the access key for guest chats
+        default: () => `thread_${randomUUID()}`,
         index: true,
     },
     userId: { type: String, index: true },
