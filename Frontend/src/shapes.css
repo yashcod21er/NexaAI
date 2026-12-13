@@ -1,0 +1,198 @@
+/* The flat 2D shapes behind the website's first screen, the start screen and the account page:
+   the NexaAI "N", speech bubbles and dots. Shared by index.html and the app. */
+
+.shapes {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  overflow: hidden;
+  pointer-events: none;
+  --shape-n: #0f5257;
+  --shape-n2: #5fa9ac;
+  --shape-a: #eef6fb;
+  --shape-b: #7fbcc0;
+  --shape-c: #f0a878;
+  --shape-line: #0f5257;
+}
+
+:root[data-theme="dark"] .shapes {
+  --shape-n: #1d5a60;
+  --shape-n2: #3d8388;
+  --shape-a: #27343b;
+  --shape-b: #2c6a6f;
+  --shape-c: #c98458;
+  --shape-line: #9ccfd2;
+}
+
+/* Each shape is placed by its centre: --x and --y across the screen, --w its width */
+.shape {
+  position: absolute;
+  left: var(--x);
+  top: var(--y);
+  width: var(--w);
+  height: auto;
+  translate: -50% -50%;
+  overflow: visible;
+  animation: shape-in 700ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+  animation-delay: var(--wait, 0ms);
+}
+
+.shape--a {
+  --wait: 90ms;
+}
+
+.shape--b {
+  --wait: 160ms;
+}
+
+.shape--c,
+.shape--d {
+  --wait: 230ms;
+}
+
+/* They arrive once and then rest */
+@keyframes shape-in {
+  from {
+    opacity: 0;
+    translate: -50% calc(-50% + 32px);
+  }
+}
+
+.shapes--hero {
+  .shape--n { --w: clamp(96px, 100vh - 640px, 240px); --x: calc(max(80px, 50% - 640px) + var(--w) / 2); --y: calc(100% - 88px - var(--w) / 2); }
+  .shape--a { --x: 36%; --y: 75%; --w: min(15vw, 23vh); }
+  .shape--b { --x: 30%; --y: 86%; --w: min(9vw, 130px); }
+  .shape--c { --x: 45%; --y: 87%; --w: 48px; }
+  .shape--d { --x: 97%; --y: 81%; --w: 180px; }
+}
+
+.shapes--start {
+  .shape--n { --x: calc(100% - 104px); --y: 24%; --w: 160px; }
+  .shape--a { --x: 8%; --y: 78%; --w: 190px; }
+  .shape--b { --x: 10%; --y: 18%; --w: 120px; }
+  .shape--c { --x: 91%; --y: 84%; --w: 48px; }
+  .shape--d { display: none; }
+}
+
+.shapes--auth {
+  .shape--n { --x: 25%; --y: 52%; --w: min(38vw, 520px); }
+  .shape--a { --x: 77%; --y: 30%; --w: min(22vw, 320px); }
+  .shape--b { --x: 83%; --y: 72%; --w: min(16vw, 220px); }
+  .shape--c { --x: 70%; --y: 56%; --w: 60px; }
+  .shape--d { display: none; }
+}
+
+/* A small laptop: a row of small ones under the buttons */
+@media (min-width: 1024px) and (max-width: 1279px) {
+  .shapes--hero {
+    .shape--n { --w: 80px; --x: 120px; --y: calc(100% - 88px); }
+    .shape--a { --w: 96px; --x: 236px; --y: calc(100% - 90px); }
+    .shape--b { display: none; }
+    .shape--c { --x: 326px; --y: calc(100% - 72px); }
+  }
+}
+
+/* No room beside the text: fewer and smaller, above and below it */
+@media (max-width: 1023px) {
+  .shapes--hero {
+    .shape--n { --x: 80%; --y: 38%; --w: 24vw; }
+    .shape--a, .shape--b, .shape--d { display: none; }
+    .shape--c { --x: 60%; --y: 37%; --w: 40px; }
+  }
+
+  .shapes--auth .shape:not(.shape--n) {
+    display: none;
+  }
+
+  .shapes--auth .shape--n { --x: 88%; --y: 12%; --w: 150px; }
+}
+
+@media (max-width: 639px) {
+  .shapes--hero {
+    .shape--n { --x: calc(24px + 15vw); --y: 67%; --w: 30vw; }
+    .shape--c { --x: 88%; --y: 62%; --w: 44px; }
+  }
+}
+
+@container start (max-width: 1140px) {
+  .shapes--start {
+    .shape--n { --x: calc(100% - 64px); --y: calc(13% + 16px); --w: 88px; }
+    .shape--a { --x: 12%; --y: 94%; --w: 96px; }
+    .shape--b { display: none; }
+    .shape--c { --x: 6%; --y: 12%; --w: 28px; }
+  }
+}
+
+/* A long draft pushes the heading up to where the shapes are */
+@container start (max-width: 1140px) {
+  .start--full .shape {
+    opacity: 0;
+    animation: none;
+  }
+}
+
+@container start (max-height: 640px) {
+  .shapes--start .shape {
+    opacity: 0;
+  }
+}
+
+/* ---------- From one page to the next ---------- */
+
+/* Between the website and the app the browser animates the change of page by itself.
+   The chat window on the website grows into the real one. */
+@view-transition {
+  navigation: auto;
+}
+
+::view-transition-old(root) {
+  animation: page-out 220ms cubic-bezier(0.4, 0, 1, 1) both;
+}
+
+::view-transition-new(root) {
+  animation: page-in 420ms 120ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+
+::view-transition-old(chat-window),
+::view-transition-new(chat-window) {
+  height: 100%;
+  object-fit: cover;
+  object-position: top left;
+}
+
+::view-transition-group(chat-window) {
+  overflow: clip;
+  border-radius: 12px;
+  animation-duration: 520ms;
+  animation-timing-function: cubic-bezier(0.3, 0.7, 0.1, 1);
+}
+
+@keyframes page-out {
+  to {
+    opacity: 0;
+    transform: translateX(-32px);
+  }
+}
+
+@keyframes page-in {
+  from {
+    opacity: 0;
+    transform: translateX(48px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  @view-transition {
+    navigation: none;
+  }
+
+  .shape {
+    animation: none;
+  }
+
+  ::view-transition-group(*),
+  ::view-transition-old(*),
+  ::view-transition-new(*) {
+    animation: none !important;
+  }
+}

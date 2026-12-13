@@ -17,13 +17,17 @@ const sse = (tokens) =>
 // Fake Gemini backend. Tests adjust these fields; reset() restores the defaults.
 export const gemini = {
   requestedModels: [],
+  requests: [], // full request bodies, in order
   failModels: new Set(),
+  silentModels: new Set(), // never answer
   tokens: ["Hello", " there"],
   hang: false, // keep streams open after the tokens
   aborted: false, // set once a hanging stream is cancelled by the app
   reset() {
     this.requestedModels = [];
+    this.requests = [];
     this.failModels = new Set();
+    this.silentModels = new Set();
     this.tokens = ["Hello", " there"];
     this.hang = false;
     this.aborted = false;
@@ -39,8 +43,14 @@ globalThis.fetch = async (input, init) => {
 
   const body = JSON.parse(init.body);
   gemini.requestedModels.push(body.model);
+  gemini.requests.push(body);
   if (gemini.failModels.has(body.model)) {
     return Response.json({ error: { message: "unavailable" } }, { status: 400 });
+  }
+  if (gemini.silentModels.has(body.model)) {
+    return new Promise((_, reject) => {
+      init.signal.addEventListener("abort", () => reject(init.signal.reason));
+    });
   }
   if (!body.stream) {
     return Response.json({ choices: [{ message: { role: "assistant", content: gemini.tokens.join("") } }] });
@@ -64,7 +74,7 @@ globalThis.fetch = async (input, init) => {
 };
 
 // Starts the app on a free port and returns a small JSON client for it
-export const startApp = async (limits = { authLimit: 1000, aiLimit: 1000, threadLimit: 1000 }) => {
+export const startApp = async (limits = { authLimit: 1000, accountLimit: 1000, aiLimit: 1000, threadLimit: 1000 }) => {
   const { default: createApp } = await import("../app.js");
   const server = await new Promise((resolve) => {
     const s = createApp(limits).listen(0, "127.0.0.1", () => resolve(s));
@@ -95,7 +105,7 @@ export const startApp = async (limits = { authLimit: 1000, aiLimit: 1000, thread
   const register = async () => {
     counter += 1;
     const res = await request("POST", "/api/auth/register", {
-      body: { name: "Test User", email: `user${counter}-${Date.now()}@example.com`, password: "password1" },
+      body: { name: "Test User", email: `user${counter}-${Date.now()}@example.com`, password: "correct-horse-9" },
     });
     return { token: res.json.token, ...res.json.user };
   };

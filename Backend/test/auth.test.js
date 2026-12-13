@@ -17,14 +17,14 @@ describe("auth", () => {
   it("registers, logs in and returns the profile", async () => {
     const email = "ada@example.com";
     const reg = await app.request("POST", "/api/auth/register", {
-      body: { name: " Ada ", email: "Ada@Example.com ", password: "password1" },
+      body: { name: " Ada ", email: "Ada@Example.com ", password: "correct-horse-9" },
     });
     assert.equal(reg.status, 201);
     assert.equal(reg.json.user.email, email);
     assert.equal(reg.json.user.name, "Ada");
     assert.equal(reg.json.user.password, undefined);
 
-    const login = await app.request("POST", "/api/auth/login", { body: { email, password: "password1" } });
+    const login = await app.request("POST", "/api/auth/login", { body: { email, password: "correct-horse-9" } });
     assert.equal(login.status, 200);
     assert.equal(login.json.user.userId, reg.json.user.userId);
 
@@ -34,7 +34,7 @@ describe("auth", () => {
   });
 
   it("rejects duplicate emails and wrong passwords", async () => {
-    const body = { name: "Bob", email: "bob@example.com", password: "password1" };
+    const body = { name: "Bob", email: "bob@example.com", password: "correct-horse-9" };
     assert.equal((await app.request("POST", "/api/auth/register", { body })).status, 201);
     assert.equal((await app.request("POST", "/api/auth/register", { body })).status, 409);
     const wrong = await app.request("POST", "/api/auth/login", { body: { ...body, password: "nope-nope" } });
@@ -42,7 +42,7 @@ describe("auth", () => {
   });
 
   it("rejects non-string credentials", async () => {
-    const valid = { name: "Eve", email: "eve@example.com", password: "password1" };
+    const valid = { name: "Eve", email: "eve@example.com", password: "correct-horse-9" };
     for (const field of ["name", "email", "password"]) {
       for (const value of [{ $ne: null }, ["abcdefgh"], 12345678, null]) {
         const res = await app.request("POST", "/api/auth/register", { body: { ...valid, [field]: value } });

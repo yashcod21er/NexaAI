@@ -14,6 +14,7 @@ const userSchema = new mongoose.Schema(
     },
     password: { type: String, required: true },
     avatar: { type: String, default: "" },
+    tokenVersion: { type: Number, default: 0 },
   },
   { timestamps: true }
 );

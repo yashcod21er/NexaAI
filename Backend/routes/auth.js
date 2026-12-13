@@ -1,243 +1,165 @@
 import { randomUUID } from "node:crypto";
 import express from "express";
-import bcrypt from "bcryptjs";
-import jwt from "jsonwebtoken";
-import mongoose from "mongoose";
-import User from "../models/user.js";
-import { getJwtSecret } from "../config/jwt.js";
-import { requireAuth } from "../utils/authMiddleware.js";
+import {
+  createUser,
+  deleteUser,
+  findUser,
+  isWritable,
+  StorageUnavailableError,
+  updateUser,
+} from "../services/userStore.js";
+import { createToken, requireAuth } from "../utils/authMiddleware.js";
+import { checkPassword, hashPassword, passwordProblem } from "../utils/password.js";
+import { deleteThreadsOf } from "./chats.js";
 
 const router = express.Router();
 
-// High-speed in-memory user cache & fallback store when database is connecting/reconnecting
-const memUsers = new Map(); // normalizedEmail -> user object
-const memUsersById = new Map(); // userId -> user object
+const EMAIL_TAKEN = "An account with this email already exists. Please log in.";
+const UNAVAILABLE = "Accounts can't be reached right now. Please try again in a minute.";
 
-const isDbConnected = () => mongoose.connection.readyState === 1;
+const publicUser = ({ userId, name, email }) => ({ userId, name, email });
 
-// Helper to generate JWT token (30 days validity)
-const generateToken = (payload) => {
-  return jwt.sign(payload, getJwtSecret(), { expiresIn: "30d" });
+const fail = (res, status, error) => res.status(status).json({ success: false, error });
+
+const isText = (value) => typeof value === "string" && value.trim() !== "";
+
+// Details of unexpected errors stay in the server log
+const handle = (action, run) => async (req, res) => {
+  try {
+    await run(req, res);
+  } catch (error) {
+    if (error instanceof StorageUnavailableError) {
+      return fail(res, 503, UNAVAILABLE);
+    }
+    console.error(`${action} error:`, error);
+    fail(res, 500, "Something went wrong. Please try again.");
+  }
 };
 
-// 1. User Registration
-router.post("/register", async (req, res) => {
-  try {
+router.post(
+  "/register",
+  handle("Registration", async (req, res) => {
     const { name, email, password } = req.body ?? {};
+    if (!isText(name)) return fail(res, 400, "Name is required");
+    if (!isText(email)) return fail(res, 400, "Email is required");
 
-    // Validate fields
-    if (typeof name !== "string" || !name.trim()) {
-      return res.status(400).json({ success: false, error: "Name is required" });
+    const details = { name: name.trim().slice(0, 100), email: email.trim().toLowerCase() };
+    if (details.email.length > 254 || !/^\S+@\S+\.\S+$/.test(details.email)) {
+      return fail(res, 400, "Please enter a valid email address");
     }
-    if (typeof email !== "string" || !email.trim()) {
-      return res.status(400).json({ success: false, error: "Email is required" });
-    }
-    if (typeof password !== "string" || password.length < 6) {
-      return res.status(400).json({
-        success: false,
-        error: "Password must be at least 6 characters long",
+    const problem = passwordProblem(password, details);
+    if (problem) return fail(res, 400, problem);
+    if (await findUser({ email: details.email })) return fail(res, 409, EMAIL_TAKEN);
+
+    let user;
+    try {
+      user = await createUser({
+        ...details,
+        userId: `user_${randomUUID()}`,
+        password: await hashPassword(password),
+        tokenVersion: 0,
       });
+    } catch (err) {
+      if (err.code === 11000) return fail(res, 409, EMAIL_TAKEN);
+      throw err;
     }
-
-    const normalizedEmail = email.trim().toLowerCase();
-
-    // Check if email already exists (DB or Memory)
-    let existingUser = null;
-    if (isDbConnected()) {
-      try {
-        existingUser = await User.findOne({ email: normalizedEmail });
-      } catch (err) {
-        console.warn("DB user check failed, using memory fallback:", err.message);
-      }
-    }
-    if (!existingUser) {
-      existingUser = memUsers.get(normalizedEmail);
-    }
-
-    if (existingUser) {
-      return res.status(409).json({
-        success: false,
-        error: "An account with this email already exists. Please log in.",
-      });
-    }
-
-    // Hash password
-    const salt = await bcrypt.genSalt(10);
-    const hashedPassword = await bcrypt.hash(password, salt);
-
-    // Create unique userId
-    const userId = `user_${randomUUID()}`;
-    const userData = {
-      userId,
-      name: name.trim(),
-      email: normalizedEmail,
-      password: hashedPassword,
-    };
-
-    let savedUser = null;
-    if (isDbConnected()) {
-      try {
-        savedUser = await User.create(userData);
-      } catch (err) {
-        if (err.code === 11000) {
-          return res.status(409).json({
-            success: false,
-            error: "An account with this email already exists. Please log in.",
-          });
-        }
-        console.warn("DB user create failed, saving in memory:", err.message);
-      }
-    }
-
-    // Always cache in memory as well
-    memUsers.set(normalizedEmail, userData);
-    memUsersById.set(userId, userData);
-
-    const token = generateToken({
-      userId,
-      email: normalizedEmail,
-      name: name.trim(),
-    });
 
     res.status(201).json({
       success: true,
       message: "Account created successfully",
-      token,
-      user: {
-        userId,
-        name: name.trim(),
-        email: normalizedEmail,
-      },
+      token: createToken(user),
+      user: publicUser(user),
     });
-  } catch (error) {
-    console.error("Registration error:", error);
-    res.status(500).json({
-      success: false,
-      error: error.message || "Failed to register user",
-    });
-  }
-});
+  })
+);
 
-// 2. User Login
-router.post("/login", async (req, res) => {
-  try {
+router.post(
+  "/login",
+  handle("Login", async (req, res) => {
     const { email, password } = req.body ?? {};
-
-    if (typeof email !== "string" || typeof password !== "string" || !email.trim() || !password) {
-      return res.status(400).json({
-        success: false,
-        error: "Email and password are required",
-      });
+    if (!isText(email) || typeof password !== "string" || !password) {
+      return fail(res, 400, "Email and password are required");
     }
 
-    const normalizedEmail = email.trim().toLowerCase();
-
-    // Find user in MongoDB or Memory
-    let user = null;
-    if (isDbConnected()) {
-      try {
-        user = await User.findOne({ email: normalizedEmail });
-      } catch (err) {
-        console.warn("DB login lookup failed, using memory fallback:", err.message);
-      }
-    }
-    if (!user) {
-      user = memUsers.get(normalizedEmail);
-    }
-
-    if (!user) {
-      return res.status(401).json({
-        success: false,
-        error: "Invalid email or password",
-      });
-    }
-
-    // Verify password
-    const isMatch = await bcrypt.compare(password, user.password);
-    if (!isMatch) {
-      return res.status(401).json({
-        success: false,
-        error: "Invalid email or password",
-      });
-    }
-
-    // Cache in memory for quick subsequent access
-    memUsers.set(normalizedEmail, user);
-    memUsersById.set(user.userId, user);
-
-    const token = generateToken({
-      userId: user.userId,
-      email: user.email,
-      name: user.name,
-    });
+    const user = await findUser({ email: email.trim().toLowerCase() });
+    // Not "wrong password": without the database there is no telling
+    if (user === undefined) return fail(res, 503, UNAVAILABLE);
+    if (!(await checkPassword(password, user))) return fail(res, 401, "Invalid email or password");
 
     res.json({
       success: true,
       message: "Logged in successfully",
-      token,
-      user: {
-        userId: user.userId,
-        name: user.name,
-        email: user.email,
-      },
+      token: createToken(user),
+      user: publicUser(user),
     });
-  } catch (error) {
-    console.error("Login error:", error);
-    res.status(500).json({
-      success: false,
-      error: error.message || "Failed to log in",
-    });
-  }
+  })
+);
+
+// Current user profile (token validation)
+router.get("/me", requireAuth, (req, res) => {
+  // Without an account the database is down: answer from the verified token
+  res.json({ success: true, user: publicUser(req.account || req.user) });
 });
 
-// 3. Get Current User Profile (Token validation)
-router.get("/me", requireAuth, async (req, res) => {
-  try {
-    let user = null;
-    if (isDbConnected()) {
-      try {
-        user = await User.findOne({ userId: req.userId }).select("-password");
-      } catch (err) {
-        console.warn("DB /me lookup failed, checking memory:", err.message);
-      }
-    }
-    if (!user) {
-      user = memUsersById.get(req.userId);
-    }
+// ==========================================
+// Account security. Wrong passwords answer 403: a 401 would mean the session itself is over.
+// ==========================================
+const requireAccount = [
+  requireAuth,
+  (req, res, next) => {
+    if (!req.account || !isWritable(req.account)) return fail(res, 503, UNAVAILABLE);
+    next();
+  },
+];
 
-    if (!user) {
-      // Return decoded info from valid token if available
-      if (req.user?.userId) {
-        return res.json({
-          success: true,
-          user: {
-            userId: req.user.userId,
-            name: req.user.name || "User",
-            email: req.user.email || "",
-          },
-        });
-      }
-      return res.status(404).json({
-        success: false,
-        error: "User account not found",
-      });
-    }
+// Signs out every device, then starts a new session for the one that asked
+const renewSessions = async (res, account, changes = {}) => {
+  const user = await updateUser(account, { ...changes, tokenVersion: (account.tokenVersion || 0) + 1 });
+  // Another device signed this one out in the meantime
+  if (!user) return fail(res, 401, "Unauthorized: Invalid or expired token");
+  res.json({ success: true, token: createToken(user), user: publicUser(user) });
+};
 
-    res.json({
-      success: true,
-      user: {
-        userId: user.userId,
-        name: user.name,
-        email: user.email,
-      },
-    });
-  } catch (error) {
-    console.error("Get user profile error:", error);
-    res.status(500).json({
-      success: false,
-      error: error.message || "Failed to fetch profile",
-    });
-  }
-});
+router.post(
+  "/password",
+  requireAccount,
+  handle("Password change", async (req, res) => {
+    const { currentPassword, newPassword } = req.body ?? {};
+    if (typeof currentPassword !== "string" || !currentPassword) {
+      return fail(res, 400, "Your current password is required");
+    }
+    if (!(await checkPassword(currentPassword, req.account))) {
+      return fail(res, 403, "Your current password is not right");
+    }
+    const problem = passwordProblem(newPassword, req.account);
+    if (problem) return fail(res, 400, problem);
+    if (newPassword === currentPassword) return fail(res, 400, "The new password is the same as the current one");
+
+    await renewSessions(res, req.account, { password: await hashPassword(newPassword) });
+  })
+);
+
+router.post(
+  "/logout-others",
+  requireAccount,
+  handle("Log out others", async (req, res) => {
+    await renewSessions(res, req.account);
+  })
+);
+
+router.post(
+  "/delete-account",
+  requireAccount,
+  handle("Account deletion", async (req, res) => {
+    const { password } = req.body ?? {};
+    if (typeof password !== "string" || !password) return fail(res, 400, "Your password is required");
+    if (!(await checkPassword(password, req.account))) return fail(res, 403, "Your password is not right");
+
+    // Chats first: if that fails the account is still there to try again
+    await deleteThreadsOf(req.account.userId);
+    await deleteUser(req.account);
+    res.json({ success: true, message: "Account deleted" });
+  })
+);
 
 export default router;

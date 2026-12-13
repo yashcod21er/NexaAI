@@ -4,6 +4,7 @@ import { after, before, beforeEach, describe, it, mock } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import mongoose from "mongoose";
+import User from "../models/user.js";
 
 const store = new Map(); // String(_id) -> raw data
 let app, alice, bob, Thread;
@@ -20,6 +21,8 @@ before(async () => {
   alice = await app.register();
   bob = await app.register();
   ({ default: Thread } = await import("../models/thread.js"));
+  // Accounts were registered before the database "connected": they are found in memory
+  mock.method(User, "findOne", async () => null);
   mock.method(Thread, "findOne", async (query) => select(query)[0] ?? null);
   mock.method(Thread, "find", (query) => ({ sort: async () => select(query) }));
   mock.method(Thread, "deleteOne", async ({ _id }) => store.delete(String(_id)));

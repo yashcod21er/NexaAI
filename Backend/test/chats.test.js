@@ -273,3 +273,97 @@ describe("streaming", () => {
     });
   }
 });
+
+describe("regenerating a reply", () => {
+  const texts = async (threadId) =>
+    (await getThread(threadId)).json.thread.messages.map((m) => `${m.role}:${m.content}`);
+
+  for (const path of ["chat", "chat/stream"]) {
+    it(`replaces the last reply and never repeats the question on /${path}`, async () => {
+      const threadId = uuidId();
+      await post(path, { threadId, message: "first" });
+      await post(path, { threadId, message: "second" });
+      gemini.reset();
+      gemini.tokens = ["New answer"];
+
+      assert.equal((await post(path, { threadId, message: "second", regenerate: true })).status, 200);
+      assert.deepEqual(await texts(threadId), [
+        "user:first",
+        "model:Hello there",
+        "user:second",
+        "model:New answer",
+      ]);
+      // The model is asked again without seeing the answer being replaced
+      assert.deepEqual(gemini.requests[0].messages.slice(1).map((m) => m.content), ["first", "Hello there", "second"]);
+    });
+  }
+
+  it("keeps the old reply when the new one fails", async () => {
+    const { resolveModelOrder } = await import("../services/openaiService.js");
+    const threadId = uuidId();
+    await post("chat/stream", { threadId, message: "hi" });
+    gemini.failModels = new Set(resolveModelOrder());
+    await post("chat/stream", { threadId, message: "hi", regenerate: true });
+    assert.deepEqual(await texts(threadId), ["user:hi", "model:Hello there"]);
+  });
+
+  it("asks the question normally when the server never received it", async () => {
+    const threadId = uuidId();
+    await post("chat/stream", { threadId, message: "hi", regenerate: true });
+    assert.deepEqual(await texts(threadId), ["user:hi", "model:Hello there"]);
+    await post("chat/stream", { threadId, message: "lost", regenerate: true });
+    assert.deepEqual(await texts(threadId), ["user:hi", "model:Hello there", "user:lost", "model:Hello there"]);
+  });
+
+  it("cannot be used on another user's thread", async () => {
+    const owner = await app.register();
+    const other = await app.register();
+    const threadId = uuidId();
+    await post("chat", { threadId, message: "private" }, owner.token);
+    gemini.reset();
+    const res = await post("chat", { threadId, message: "private", regenerate: true }, other.token);
+    assert.equal(res.status, 404);
+    assert.equal(gemini.requests.length, 0);
+  });
+});
+
+describe("modes", () => {
+  it("are off unless switched on with an exact true", async () => {
+    for (const body of [{}, { reason: "true", code: 1 }]) {
+      gemini.reset();
+      await post("chat/stream", { threadId: uuidId(), message: "hi", ...body });
+      assert.equal(gemini.requests[0].reasoning_effort, undefined);
+      assert.doesNotMatch(gemini.requests[0].messages[0].content, /Code mode/);
+    }
+  });
+
+  for (const path of ["chat", "chat/stream"]) {
+    it(`reach the model on /${path} without changing the stored message`, async () => {
+      const threadId = uuidId();
+      await post(path, { threadId, message: "hi", reason: true, code: true });
+      assert.equal(gemini.requests[0].reasoning_effort, "high");
+      assert.match(gemini.requests[0].messages[0].content, /Code mode/);
+      assert.equal((await getThread(threadId)).json.thread.messages[0].content, "hi");
+    });
+  }
+});
+
+describe("AI failures", () => {
+  it("never show provider details to the visitor or store them as a reply", async () => {
+    const { resolveModelOrder, publicErrorMessage } = await import("../services/openaiService.js");
+    gemini.failModels = new Set(resolveModelOrder());
+    const threadId = uuidId();
+
+    const streamed = events((await post("chat/stream", { threadId, message: "hi" })).text).at(-1);
+    assert.equal(streamed.error, "The reply could not be finished. Please try again.");
+
+    const plain = await post("chat", { threadId, message: "again" });
+    assert.equal(plain.status, 502);
+    assert.equal(plain.json.error, streamed.error);
+    assert.deepEqual((await getThread(threadId)).json.thread.messages.map((m) => m.role), ["user", "user"]);
+
+    const missingKey = publicErrorMessage(new Error("Missing credentials. Please pass an `apiKey`"));
+    assert.doesNotMatch(missingKey, /apiKey|credentials/);
+    assert.match(publicErrorMessage({ status: 429 }), /usage limit/);
+  });
+});

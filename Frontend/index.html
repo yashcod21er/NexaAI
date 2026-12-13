@@ -1,18 +1,460 @@
 <!doctype html>
-<html lang="en">
-  <head>
-    <meta charset="UTF-8" />
-    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>NexaAI — AI Chat Assistant</title>
-    <meta name="description" content="Chat with Google Gemini models in NexaAI: streaming answers, plus image, PDF and text file attachments." />
-    <meta name="theme-color" content="#212121" />
-    <link rel="preconnect" href="https://fonts.googleapis.com">
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=Outfit:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
-  </head>
-  <body>
-    <div id="root"></div>
-    <script type="module" src="/src/main.jsx"></script>
-  </body>
+<html lang="en" data-type="software" data-radius="soft" data-ground="sky" data-buttons="tonal" data-motion>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>NexaAI: AI chat assistant for files, writing and code</title>
+<meta name="description" content="Ask questions about your PDF, Word and image files, write text and fix code with NexaAI. Free, and you can start without an account.">
+<meta property="og:type" content="website">
+<meta property="og:title" content="NexaAI: AI chat assistant for files, writing and code">
+<meta property="og:description" content="Ask questions about your files, write text and fix code. Free, and you can start without an account.">
+<meta property="og:image" content="/share.jpg">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<meta name="theme-color" content="#c3d7e5">
+<meta name="site-kind" content="software">
+<meta name="page-type" content="software">
+<script>
+  // Older links to the app opened the account page with /#login and /#signup
+  if (/^#(login|signup)$/.test(location.hash)) location.replace("/chat" + location.hash);
+</script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400..600&family=Geist+Mono:wght@400..500&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/assets/system.css">
+<link rel="stylesheet" href="/assets/ui/cards.css">
+<link rel="stylesheet" href="/assets/ui/base.css">
+<link rel="stylesheet" href="/assets/motion/motion.css">
+<link rel="stylesheet" href="/assets/layout/layout.css">
+<link rel="stylesheet" href="/assets/moments/pinned-chapters/moment.css">
+<link rel="stylesheet" href="/src/shapes.css">
+<style>
+:root {
+  --p-bg: #c3d7e5; --p-surface: #d0e0eb; --p-ink: #141414; --p-muted: #4a5068;
+  --p-accent: #0f5257; --p-accent-ink: #ffffff; --p-action: #0f5257; --p-action-ink: #ffffff;
+  --p-inv-bg: #141414; --p-inv-surface: #1e1f20; --p-inv-ink: #c3d7e5; --p-inv-muted: #808b94;
+  --p-inv-accent: #c3d7e5; --p-inv-accent-ink: #141414; --p-inv-action: #c3d7e5; --p-inv-action-ink: #141414;
+  --font-display: "Geist", system-ui, sans-serif; --font-text: "Geist", system-ui, sans-serif;
+  --font-mono: "Geist Mono", ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+  --display-weight: 500; --display-tracking: -0.035em; --display-tracking-xl: -0.045em;
+}
+
+/* ---- the chat app, drawn at its own size: everything below sits inside a visual ---- */
+.ui.nx { /* the app's light theme (src/index.css), on every ground */
+  --ui-font: "Geist", system-ui, sans-serif; --ui-mono: "Geist Mono", ui-monospace, Consolas, monospace; --accent: #0f5257;
+  --fx-bg: #fbfcfd; --fx-surface: #e6eff5; --fx-ink: #141414; --fx-muted: #4d5a66; --fx-accent: #0f5257; --fx-accent-ink: #ffffff; }
+.nx svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+.nx b { font-weight: 500; }
+.nx-win { display: grid; grid-template-columns: 208px minmax(0, 1fr); background: var(--fx-bg); border-radius: var(--r-md); overflow: hidden; box-shadow: var(--u-shadow); }
+.nx-side { background: var(--fx-surface); padding: 14px 10px; display: grid; align-content: start; gap: 2px; }
+.nx-side > span { display: flex; align-items: center; gap: 9px; height: 34px; padding: 0 10px; border-radius: 8px; white-space: nowrap; overflow: hidden; }
+.nx-side > .nx-brand { font-size: 15px; font-weight: 500; letter-spacing: -0.02em; margin-bottom: 8px; }
+.nx-brand svg { width: 20px; height: 20px; stroke: none; }
+.nx-side > .nx-label { height: 30px; margin-top: 10px; color: var(--fx-muted); font-size: 12px; }
+.nx-side > .is-on { background: #ccdde8; }
+.nx-main { min-width: 0; display: flex; flex-direction: column; }
+.nx-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; height: 48px; padding: 0 18px; flex: none; font-weight: 500; }
+.nx-head span { display: inline-flex; align-items: center; gap: 6px; }
+.nx-talk { display: grid; align-content: start; gap: 18px; padding: 12px 24px 24px; font-size: 14px; line-height: 22px; }
+.nx-you { justify-self: end; display: grid; justify-items: end; gap: 8px; max-width: 88%; }
+.nx-you > p { margin: 0; padding: 8px 14px; border-radius: 16px; background: #dbe7ef; color: inherit; font-size: inherit; line-height: inherit; }
+.nx-file { display: inline-flex; align-items: center; gap: 8px; height: 38px; padding: 0 12px; border: 1px solid var(--u-border); border-radius: 10px; background: #fff; font-size: 13px; white-space: nowrap; }
+.nx-file small { font-size: 12px; color: var(--fx-muted); }
+.nx-reply { display: grid; gap: 12px; }
+.nx-reply p { margin: 0; color: inherit; font-size: inherit; line-height: inherit; max-width: none; }
+.nx-tools { display: flex; gap: 16px; color: var(--fx-muted); font-size: 13px; }
+.nx-tools span { display: inline-flex; align-items: center; gap: 6px; }
+.nx-tools svg { width: 14px; height: 14px; }
+.nx-rows { display: grid; }
+.nx-rows > div { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 16px; padding: 7px 0; border-bottom: 1px solid var(--u-line-2); }
+.nx-rows > div:first-child { font-weight: 500; }
+.nx-code { border: 1px solid var(--u-border); border-radius: 12px; background: #f0f4f7; overflow: hidden; }
+.nx-code__bar { display: flex; justify-content: space-between; padding: 8px 14px 4px; font-size: 12px; color: var(--fx-muted); }
+.nx-code__bar span { display: inline-flex; align-items: center; gap: 6px; }
+.nx-code__bar svg { width: 13px; height: 13px; }
+.nx-code pre { margin: 0; padding: 4px 14px 14px; font: 12.5px/20px var(--ui-mono); white-space: pre; overflow: hidden; }
+.nx-box { background: #fff; border: 1px solid var(--u-border); border-radius: 18px; padding: 10px; display: grid; gap: 8px; font-size: 14px; line-height: 20px; }
+.nx-box__files { display: flex; flex-wrap: wrap; gap: 6px; }
+.nx-box__files .nx-file { background: #dbe7ef; border-color: transparent; }
+.nx-box > p { margin: 0; padding: 4px 8px; color: var(--fx-ink); font-size: inherit; line-height: inherit; max-width: none; }
+.nx-box > .is-empty { color: var(--fx-muted); }
+.nx-box__bar { display: flex; align-items: center; gap: 4px; color: var(--fx-muted); font-size: 13px; }
+.nx-box__bar > span { display: inline-flex; align-items: center; gap: 7px; height: 32px; padding: 0 9px; border-radius: 10px; }
+.nx-box__bar > .is-on { background: #dbe7ef; color: var(--fx-accent); font-weight: 500; }
+.nx-box__bar > .nx-send { margin-left: auto; width: 34px; height: 34px; padding: 0; justify-content: center; background: var(--fx-accent); color: #fff; }
+
+/* the hero: the window cut by its frame, the message box over its lower edge */
+.hero { position: relative; isolation: isolate; overflow: clip; }
+.hero .nx-win { view-transition-name: chat-window; }
+.hero__art { background: none; overflow: visible; }
+.hero__art > .ly-piece--main { left: var(--s-8); top: 0; bottom: 88px; width: auto; right: 0; }
+.hero__art > .nx-ask { left: 0; bottom: 0; width: 372px; z-index: 2; box-shadow: var(--u-shadow); }
+@media (max-width: 1279px) { .hero__art .nx-win { grid-template-columns: minmax(0, 1fr); } .hero__art .nx-side { display: none; } }
+@media (max-width: 1023px) { .hero__art > .ly-piece--main { left: var(--s-6); top: 88px; bottom: var(--s-7); } .hero__art > .nx-ask { left: 0; bottom: 0; width: 340px; } }
+@media (max-width: 639px) { .hero__art > .ly-piece--main { left: var(--s-7); top: var(--s-6); bottom: 0; } }
+
+/* the whole window */
+.nx-app.nx-win { grid-template-columns: 264px minmax(0, 1fr); margin-top: var(--s-7); border: 1px solid var(--u-border); }
+.nx-app .nx-main { position: relative; overflow: hidden; }
+.nx-app .nx-talk, .nx-app .nx-foot { width: min(100%, 760px); margin: 0 auto; }
+.nx-app .nx-talk { flex: 1 1 0; min-height: 0; overflow: hidden; }
+.nx-app .nx-foot { position: relative; padding: 0 24px 16px; flex: none; }
+.nx-app .nx-foot::before { content: ""; position: absolute; inset: auto 0 100% 0; height: 56px; background: linear-gradient(transparent, var(--fx-bg)); }
+@media (max-width: 1023px) { .nx-app.nx-win { grid-template-columns: 200px minmax(0, 1fr); } }
+@media (max-width: 639px) { .nx-app.nx-win { grid-template-columns: minmax(0, 1fr); } .nx-app .nx-side { display: none; } .nx-app .nx-talk { padding-inline: 16px; } .nx-app .nx-foot { padding: 0 8px 8px; } }
+
+/* the three steps */
+#modes .mo-pc__visual--lit { background: #0f5257; }
+.nx-card { background: var(--fx-bg); border-radius: var(--r-md); padding: 18px; display: grid; gap: 16px; font-size: 14px; line-height: 22px; box-shadow: var(--u-shadow); }
+#modes .nx-card { width: min(100%, 460px); }
+#modes .ui.nx p { color: var(--fx-ink); }
+#modes .nx-card .nx-talk { padding: 0; gap: 14px; }
+#modes .nx-card > .nx-box { margin: 0 -6px -6px; }
+@media (min-width: 640px) and (max-width: 1023px) { #modes .nx-hide { display: none; } #modes .mo-pc__text, #modes .mo-pc__steps { gap: var(--s-5); } #modes .mo-pc__step { padding-top: var(--s-5); } #modes .mo-pc__visual--lit { aspect-ratio: auto; min-height: 18svh; padding: var(--s-4); } }
+@media (max-width: 639px) {
+  #modes .mo-pc__visual--lit { aspect-ratio: auto; padding: var(--s-5) var(--s-4); }
+  #modes .mo-pc__steps { flex: 1; align-content: space-between; }
+  #modes .mo-pc__step { padding-left: 0; border-left: 0; }
+  #modes[data-moment]:not(.is-live) { min-height: 200svh; }
+}
+
+/* the guest and account table */
+.plans { width: 100%; border-collapse: collapse; font-size: var(--t-body); line-height: 1.5; }
+.plans :is(th, td) { padding: var(--s-4) var(--s-4) var(--s-4) 0; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; font-weight: 400; width: 33.33%; }
+.plans thead th { font-size: var(--t-lead); font-weight: 500; }
+.plans tbody th { color: var(--muted); }
+@media (max-width: 639px) { .plans :is(th, td) { padding: var(--s-3) var(--s-3) var(--s-3) 0; } }
+
+@media (max-width: 1023px) { #account .plans { margin-bottom: var(--s-6); } }
+
+/* the security settings beside the table, the delete question beside the answers */
+.nx-btn { display: inline-flex; align-items: center; height: 36px; padding: 0 14px; border: 1px solid var(--u-border); border-radius: 10px; background: #fff; font-weight: 500; white-space: nowrap; }
+.nx-btn--quiet { color: #b3261e; }
+.nx-card.nx-set { gap: 0; padding: 24px; }
+.nx-set > b { font-size: 17px; }
+.nx-set > div { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 16px; padding: 18px 0; border-bottom: 1px solid var(--u-line-2); }
+.nx-set > div:last-child { border-bottom: 0; padding-bottom: 0; }
+.nx-set p, .q-model p { margin: 0; color: var(--fx-muted); font-size: 13px; line-height: 20px; }
+.q-model { width: min(100%, 360px); padding: 8px; gap: 2px; margin-top: var(--s-4); }
+.q-model > div { padding: 10px 14px; border-radius: 10px; }
+.q-model > .is-on { background: #dbe7ef; }
+@media (min-width: 1024px) and (max-height: 800px) { #questions .faq__item { padding-block: var(--s-3); } }
+@media (min-width: 640px) and (max-width: 1023px) { .plans :is(th, td) { padding-block: var(--s-3); } }
+@media (min-width: 1024px) and (min-height: 801px) { #questions .faq__item { padding-block: var(--s-6); } }
+/* a phone: one setting beside the table and a shorter menu, so each section stays one screen */
+@media (max-width: 639px) {
+  #account .plans { margin-bottom: var(--s-4); }
+  #account .plans :is(th, td) { padding-block: var(--s-2); }
+  .nx-card.nx-set { padding: 4px 16px; }
+  .nx-set > b, .nx-set > div:nth-of-type(n + 2) { display: none; }
+  .nx-set > div:nth-of-type(1) { border-bottom: 0; padding: 10px 0; }
+  .q-model { width: 100%; grid-template-columns: 1fr 1fr; margin-top: 0; }
+  .q-model p { display: none; }
+  #questions .section-head { gap: var(--s-3); }
+  #questions .faq__item { padding-block: var(--s-3); }
+}
+
+/* the closing name, from line to line */
+.footer--statement .closing__cta { min-width: 0; }
+.footer--statement .close__word { font-size: min(27vw, 408px); line-height: .76; overflow: visible; }
+@media (max-width: 639px) { .footer--statement .close__word { font-size: 27.6vw; } }
+@media (min-width: 640px) and (max-width: 1023px) { .closing__links .grid > .footer__lede { grid-column: 1 / -1; } .closing__links .grid > .footer__col { grid-column: auto / span 6; } }
+</style>
+<script>document.documentElement.classList.add('m-enter');setTimeout(()=>document.documentElement.classList.add('m-enter-done'),700)</script>
+<script>document.documentElement.classList.add('mo-js');setTimeout(()=>document.documentElement.classList.add('mo-safe'),2500)</script>
+<link rel="modulepreload" href="/assets/moments/moments.js">
+<link rel="modulepreload" href="/assets/moments/lib.js">
+<link rel="modulepreload" href="/assets/moments/pinned-chapters/moment.js">
+</head>
+<body>
+<!-- type: software
+     deal: hero collage, nav nav-centre, close close-word, footer footer-statement, rhythm dark-band, buttons tonal,
+     palette swap-pastels, type geist, the client's own N as the mark
+     moments: pinned-chapters (#modes) -->
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-n" viewBox="0 0 64 64"><path d="M8 8h13.300v48H8zM42.700 8H56v48H42.700z" fill="currentColor"/><path d="M8 8h15.500L56 56H40.500z" fill="var(--accent)"/></symbol>
+  <symbol id="i-file" viewBox="0 0 16 16"><path d="M4 1.8h5.2L12.500 5v9.200H4z"/><path d="M9 1.800v3.400h3.400M6 8.500h4.500M6 11h4.500"/></symbol>
+  <symbol id="i-clip" viewBox="0 0 16 16"><path d="m13.500 7.300-5.600 5.600a3.200 3.200 0 0 1-4.600-4.600l5.700-5.600a2.100 2.100 0 0 1 3 3l-5.600 5.700a1.100 1.100 0 0 1-1.500-1.500l5.100-5.200"/></symbol>
+  <symbol id="i-reason" viewBox="0 0 16 16"><path d="M8 2.600a2.300 2.300 0 0 0-4.200 1.200A2.600 2.600 0 0 0 2.500 8.500a2.500 2.500 0 0 0 1.700 3.700A2.300 2.300 0 0 0 8 12.800zM8 2.600a2.300 2.300 0 0 1 4.200 1.200 2.600 2.600 0 0 1 1.300 4.700 2.500 2.500 0 0 1-1.700 3.700A2.300 2.300 0 0 1 8 12.800z"/></symbol>
+  <symbol id="i-code" viewBox="0 0 16 16"><path d="m4.800 4.800-3.200 3.200 3.200 3.200M11.200 4.800l3.200 3.200-3.200 3.200M9.300 3l-2.600 10"/></symbol>
+  <symbol id="i-up" viewBox="0 0 16 16"><path d="M8 13V3M3.800 7.200 8 3l4.200 4.200"/></symbol>
+  <symbol id="i-copy" viewBox="0 0 16 16"><rect x="5.500" y="5.500" width="8.500" height="8.500" rx="1.800"/><path d="M10.500 5.500V3.800A1.800 1.800 0 0 0 8.700 2H3.800A1.800 1.800 0 0 0 2 3.800v4.900a1.800 1.800 0 0 0 1.800 1.800h1.700"/></symbol>
+  <symbol id="i-again" viewBox="0 0 16 16"><path d="M2.500 8a5.500 5.500 0 1 0 1.800-4.100L2.500 5.600"/><path d="M2.500 2.200v3.400h3.400"/></symbol>
+  <symbol id="i-new" viewBox="0 0 16 16"><path d="M7.500 2.500H4A1.500 1.500 0 0 0 2.500 4v8A1.500 1.500 0 0 0 4 13.500h8a1.500 1.500 0 0 0 1.500-1.500V8.500"/><path d="M12 2.300a1.200 1.200 0 0 1 1.700 1.700L8.500 9.200 6 10l.8-2.500z"/></symbol>
+  <symbol id="i-search" viewBox="0 0 16 16"><circle cx="7" cy="7" r="4.500"/><path d="m10.400 10.400 3.200 3.200"/></symbol>
+  <symbol id="i-down" viewBox="0 0 16 16"><path d="m4.500 6.500 3.500 3.500 3.500-3.500"/></symbol>
+</svg>
+
+<header class="nav nav--centre">
+  <div class="wrap nav__bar">
+    <a class="skip-link" href="#top">Skip to content</a>
+    <a class="nav__logo" href="#top"><svg width="24" height="24" aria-hidden="true"><use href="#i-n"/></svg>NexaAI</a>
+    <nav class="nav__links" aria-label="Main">
+      <div class="nav__item"><a class="nav__link" href="#window">Chat window</a></div>
+      <div class="nav__item"><a class="nav__link" href="#modes">Files and modes</a></div>
+      <div class="nav__item"><a class="nav__link" href="#account">Accounts</a></div>
+      <div class="nav__item"><a class="nav__link" href="#questions">Questions</a></div>
+    </nav>
+    <div class="nav__actions">
+      <a class="nav__link" href="/chat#login">Log in</a>
+      <a class="btn btn--primary" href="/chat">Start a chat</a>
+    </div>
+    <button class="nav__toggle" type="button" aria-expanded="false" aria-label="Menu"><svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><path d="M2 5h14M2 13h14" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg></button>
+  </div>
+</header>
+
+<main id="top">
+  <section class="hero hero--collage" data-enter aria-labelledby="hero-h">
+    <div class="shapes shapes--hero" aria-hidden="true">
+      <svg class="shape shape--n" viewBox="0 0 100 100">
+        <path d="M0 0h27v100H0zM73 0h27v100H73z" fill="var(--shape-n)" />
+        <path d="M0 0h31l69 100H69z" fill="var(--shape-n2)" />
+      </svg>
+      <svg class="shape shape--a" viewBox="0 0 150 118">
+        <path d="M24 0h102a24 24 0 0 1 24 24v46a24 24 0 0 1-24 24H36L0 118V24A24 24 0 0 1 24 0z" fill="var(--shape-a)" />
+        <path d="M30 32h90M30 56h56" stroke="var(--shape-line)" stroke-width="8" stroke-linecap="round" />
+      </svg>
+      <svg class="shape shape--b" viewBox="0 0 150 118">
+        <path d="M126 0H24A24 24 0 0 0 0 24v46a24 24 0 0 0 24 24h90l36 24V24A24 24 0 0 0 126 0z" fill="var(--shape-b)" />
+        <path d="M43 47h.1M75 47h.1M107 47h.1" stroke="var(--shape-line)" stroke-width="15" stroke-linecap="round" />
+      </svg>
+      <svg class="shape shape--c" viewBox="0 0 10 10">
+        <circle cx="5" cy="5" r="5" fill="var(--shape-c)" />
+      </svg>
+      <svg class="shape shape--d" viewBox="0 0 10 10">
+        <circle cx="5" cy="5" r="5" fill="var(--shape-c)" />
+      </svg>
+    </div>
+    <div class="wrap"><div class="hero-text grid hero__grid">
+      <div class="hero__text span-5">
+        <h1 id="hero-h">AI chat assistant for files, writing and code</h1>
+        <p class="hero__lead">Attach up to 10 files and ask about them, get an email rewritten or find the bug in a script. NexaAI is free, and you can start without an account.</p>
+        <div class="btn-row"><a class="btn btn--primary" href="/chat">Start a chat</a><a class="btn btn--secondary" href="#window">See the chat window</a></div>
+      </div>
+      <div class="hero__art span-6 start-7" role="img" aria-label="A NexaAI chat about a lease: the reply gives the notice period and the fee, and the next message is ready to send">
+        <div class="ly-piece ly-piece--main ui nx nx-win" aria-hidden="true">
+          <div class="nx-side">
+            <span class="nx-brand"><svg><use href="#i-n"/></svg>NexaAI</span>
+            <span><svg><use href="#i-new"/></svg>New chat</span>
+            <span class="nx-label">Today</span>
+            <span class="is-on">Moving out early</span>
+            <span>Packing list</span>
+            <span class="nx-label">Yesterday</span>
+            <span>Reply to the agency</span>
+            <span>Rent split for three</span>
+          </div>
+          <div class="nx-main">
+            <div class="nx-head"><span>Auto <svg><use href="#i-down"/></svg></span></div>
+            <div class="nx-talk">
+              <div class="nx-you"><span class="nx-file"><svg><use href="#i-file"/></svg>lease.pdf <small>412 KB</small></span><p>What do I pay if I move out early?</p></div>
+              <div class="nx-reply">
+                <p>You pay <b>two months’ rent</b>, and you give 60 days’ notice in writing.</p>
+                <div class="nx-rows">
+                  <div><span>Moving out early</span><span>Section 8</span></div>
+                  <div><span>Notice</span><span>60 days</span></div>
+                  <div><span>Fee</span><span>Two months’ rent</span></div>
+                  <div><span>Deposit back</span><span>Within 30 days</span></div>
+                </div>
+                <div class="nx-tools"><span><svg><use href="#i-copy"/></svg>Copy</span><span><svg><use href="#i-again"/></svg>Write it again</span></div>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="ly-piece ly-piece--note ui nx nx-box nx-ask" aria-hidden="true" >
+          <p>Write the notice letter for me, polite and short.</p>
+          <div class="nx-box__bar"><span><svg><use href="#i-clip"/></svg></span><span><svg><use href="#i-reason"/></svg>Reason</span><span><svg><use href="#i-code"/></svg>Code</span><span class="nx-send"><svg><use href="#i-up"/></svg></span></div>
+        </div>
+      </div>
+    </div></div>
+  </section>
+
+  <section class="section" id="window" aria-labelledby="window-h">
+    <div class="wrap">
+      <div class="grid grid--top">
+        <h2 class="span-5" id="window-h">Every chat in one window</h2>
+        <p class="t-lead span-6 start-7">Your chats are on the left and the open one is beside them. Start a new chat while a reply is still being written, then go back to it when it is done.</p>
+      </div>
+      <div class="ui nx nx-win nx-app fill" role="img" aria-label="The NexaAI window: a list of chats beside an open chat that adds up a spreadsheet by month">
+        <div class="nx-side" aria-hidden="true">
+          <span class="nx-brand"><svg><use href="#i-n"/></svg>NexaAI</span>
+          <span><svg><use href="#i-new"/></svg>New chat</span>
+          <span><svg><use href="#i-search"/></svg>Search chats</span>
+          <span class="nx-label">Today</span>
+          <span class="is-on">Spending by month</span>
+          <span>Moving out early</span>
+          <span>Packing list</span>
+          <span class="nx-label">Yesterday</span>
+          <span>Reply to the agency</span>
+          <span>Rent split for three</span>
+          <span class="nx-label">Last 7 days</span>
+          <span>Biology chapter 4</span>
+          <span>Cover letter, second draft</span>
+          <span>Sort photos by date</span>
+        </div>
+        <div class="nx-main" aria-hidden="true">
+          <div class="nx-head"><span>Auto <svg><use href="#i-down"/></svg></span><span><svg><use href="#i-copy"/></svg>Copy chat</span></div>
+          <div class="nx-talk">
+            <div class="nx-you"><span class="nx-file"><svg><use href="#i-file"/></svg>expenses.csv <small>38 KB</small></span><p>Add up the amounts by month.</p></div>
+            <div class="nx-reply">
+              <p>You spent the most in November.</p>
+              <div class="nx-rows">
+                <div><span>Month</span><span>Total</span></div>
+                <div><span>October</span><span>1,284.50</span></div>
+                <div><span>November</span><span>1,431.20</span></div>
+                <div><span>December</span><span>962.75</span></div>
+              </div>
+              <div class="nx-tools"><span><svg><use href="#i-copy"/></svg>Copy</span><span><svg><use href="#i-again"/></svg>Write it again</span></div>
+            </div>
+          </div>
+          <div class="nx-foot"><div class="nx-box"><p class="is-empty">Write a message</p><div class="nx-box__bar"><span><svg><use href="#i-clip"/></svg></span><span><svg><use href="#i-reason"/></svg>Reason</span><span><svg><use href="#i-code"/></svg>Code</span><span class="nx-send"><svg><use href="#i-up"/></svg></span></div></div></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="section ground-inverse" id="modes" style="--h: 2" data-moment="pinned-chapters" aria-labelledby="modes-h">
+    <div class="wrap mo-pc__grid">
+      <div class="mo-pc__text">
+        <h2 id="modes-h">Files and modes in NexaAI</h2>
+        <ol class="mo-pc__steps">
+          <li class="mo-pc__step">
+            <h3>Attach your files</h3>
+            <p>Add images, PDF, Word, text and code files. One message takes 10 files of up to 10&nbsp;MB each.</p>
+            <figure class="mo-pc__visual mo-pc__visual--lit" role="img" aria-label="A message with a PDF, a Word file and a photo attached">
+              <div class="ui nx nx-box" style="width:min(100%,460px)" aria-hidden="true">
+                <div class="nx-box__files"><span class="nx-file"><svg><use href="#i-file"/></svg>chapter-4.pdf <small>2.1 MB</small></span><span class="nx-file"><svg><use href="#i-file"/></svg>my-notes.docx <small>86 KB</small></span><span class="nx-file nx-hide"><svg><use href="#i-file"/></svg>whiteboard.jpg <small>1.4 MB</small></span></div>
+                <p>Make 12 exam questions from the chapter and my notes.</p>
+                <div class="nx-box__bar"><span><svg><use href="#i-clip"/></svg></span><span><svg><use href="#i-reason"/></svg>Reason</span><span><svg><use href="#i-code"/></svg>Code</span><span class="nx-send"><svg><use href="#i-up"/></svg></span></div>
+              </div>
+            </figure>
+          </li>
+          <li class="mo-pc__step">
+            <h3>Reason mode for hard questions</h3>
+            <p>NexaAI spends longer on the question before it answers. Use it for sums, plans and choices.</p>
+            <figure class="mo-pc__visual mo-pc__visual--lit" role="img" aria-label="A reply that compares the yearly cost of a monthly pass and single tickets">
+              <div class="ui nx nx-card" aria-hidden="true">
+                <div class="nx-talk">
+                  <div class="nx-you"><p>I take 34 trips a month at 2.80. Is the 79 pass cheaper?</p></div>
+                  <div class="nx-reply">
+                    <p><b>Yes, by 16.20 a month.</b> The pass pays for itself from trip 29.</p>
+                    <div class="nx-rows nx-hide"><div><span>34 single tickets</span><span>95.20</span></div><div><span>Monthly pass</span><span>79.00</span></div></div>
+                  </div>
+                </div>
+                <div class="nx-box nx-hide"><div class="nx-box__bar"><span><svg><use href="#i-clip"/></svg></span><span class="is-on"><svg><use href="#i-reason"/></svg>Reason</span><span><svg><use href="#i-code"/></svg>Code</span><span class="nx-send"><svg><use href="#i-up"/></svg></span></div></div>
+              </div>
+            </figure>
+          </li>
+          <li class="mo-pc__step">
+            <h3>Code mode for scripts</h3>
+            <p>The complete code comes first, with a button to copy it, and a short explanation follows.</p>
+            <figure class="mo-pc__visual mo-pc__visual--lit" role="img" aria-label="A reply with a short JavaScript function and its explanation">
+              <div class="ui nx nx-card" aria-hidden="true">
+                <div class="nx-talk">
+                  <div class="nx-you nx-hide"><p>Remove duplicate emails, ignore capitals.</p></div>
+                  <div class="nx-reply">
+                    <div class="nx-code"><div class="nx-code__bar"><span>javascript</span><span><svg><use href="#i-copy"/></svg>Copy</span></div><pre>const unique = (list) => [
+  ...new Set(list.map(
+    (e) => e.toLowerCase()
+  )),
+];</pre></div>
+                    <p class="nx-hide">A Set keeps each value once, so repeats drop out.</p>
+                  </div>
+                </div>
+                <div class="nx-box nx-hide"><div class="nx-box__bar"><span><svg><use href="#i-clip"/></svg></span><span><svg><use href="#i-reason"/></svg>Reason</span><span class="is-on"><svg><use href="#i-code"/></svg>Code</span><span class="nx-send"><svg><use href="#i-up"/></svg></span></div></div>
+              </div>
+            </figure>
+          </li>
+        </ol>
+      </div>
+      <div class="mo-pc__visuals frame"></div>
+    </div>
+  </section>
+
+  <section class="section" id="account" aria-labelledby="account-h">
+    <div class="wrap">
+      <div class="section-head">
+        <h2 id="account-h">Guest chats and accounts</h2>
+        <p>Guests get every feature. An account keeps your chats, so you can open them again on your phone or another computer.</p>
+        <div class="btn-row"><a class="link" href="/chat#signup">Create an account</a></div>
+      </div>
+      <div class="grid grid--top">
+      <table class="plans span-6">
+        <thead><tr><td><span class="sr-only">What you get</span></td><th scope="col">Guest</th><th scope="col">Account</th></tr></thead>
+        <tbody>
+          <tr><th scope="row">Price</th><td>Free</td><td>Free</td></tr>
+          <tr><th scope="row">Files, Reason and Code</th><td>Included</td><td>Included</td></tr>
+          <tr><th scope="row">Your list of chats</th><td>Until you close the page</td><td>Until you delete them</td></tr>
+          <tr><th scope="row">Other devices</th><td>Not included</td><td>Included</td></tr>
+          <tr><th scope="row">To start</th><td>Nothing</td><td>Name, email and a password</td></tr>
+        </tbody>
+      </table>
+      <div class="ui nx nx-card nx-set span-6 start-7" role="img" aria-label="The security settings of an account: change the password, log out other devices, delete the account">
+        <b aria-hidden="true">Security</b>
+        <div aria-hidden="true"><span><b>Password</b><p>Changing it logs out your other devices.</p></span><span class="nx-btn">Change password</span></div>
+        <div aria-hidden="true"><span><b>Other devices</b><p>Log out everywhere except here.</p></span><span class="nx-btn">Log out others</span></div>
+        <div aria-hidden="true"><span><b>Delete account</b><p>Deletes your account and its chats.</p></span><span class="nx-btn nx-btn--quiet">Delete</span></div>
+      </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="section" id="questions" aria-labelledby="questions-h">
+    <div class="wrap grid grid--top">
+      <div class="span-5 section-head">
+        <h2 id="questions-h">Questions</h2>
+        <p>What it runs on, what it can’t do and where your messages go.</p>
+        <div class="ui nx nx-card q-model" role="img" aria-label="The model menu: Auto is chosen, Gemini 3.6 Flash is the other choice">
+          <div class="is-on" aria-hidden="true"><b>Auto</b><p>Uses the fastest Gemini model available</p></div>
+          <div aria-hidden="true"><b>Gemini 3.6 Flash</b><p>Tries Gemini 3.6 Flash first</p></div>
+        </div>
+      </div>
+      <div class="span-6 start-7 faq">
+        <div class="faq__item"><h3>Which AI model does NexaAI use?</h3><p>Google Gemini. Auto moves to another Gemini model when the first one is busy.</p></div>
+        <div class="faq__item"><h3>Does NexaAI search the web?</h3><p>No. It answers from what the model knows and from your files, so check names, numbers and recent facts elsewhere.</p></div>
+        <div class="faq__item"><h3>Where does NexaAI send my messages?</h3><p>To the NexaAI server, which stores the chat, and to Google’s Gemini API, which writes the reply. Leave out passwords and card numbers.</p></div>
+        <div class="faq__item"><h3>Can I delete my chats?</h3><p>Yes, one at a time in the list or all of them in Settings. They can’t be restored.</p></div>
+      </div>
+    </div>
+  </section>
+</main>
+
+<footer class="footer closing footer--statement" id="close" aria-labelledby="close-h">
+  <div class="wrap">
+    <div class="closing__cta close--word">
+      <div class="section-head--split">
+        <div><h2 id="close-h">Ask your first question</h2><p class="t-lead">Free, with no account.</p></div>
+        <a class="btn btn--primary" href="/chat">Start a chat<svg class="m-arrow" viewBox="0 0 12 12" aria-hidden="true"><path class="m-arrow__stem" d="M1 6h8"/><path class="m-arrow__head" d="M4.5 2.5 8 6l-3.500 3.500"/></svg></a>
+      </div>
+      <p class="close__word" aria-hidden="true">NexaAI</p>
+    </div>
+    <div class="closing__links">
+      <div class="grid">
+        <p class="span-6 footer__lede">A chat assistant for files, writing and code.</p>
+        <div class="span-3 footer__col"><h3>Chat</h3><ul><li><a href="#window">Chat window</a></li><li><a href="#modes">Files and modes</a></li><li><a href="#questions">Questions</a></li></ul></div>
+        <div class="span-3 footer__col"><h3>Account</h3><ul><li><a href="#account">Guest or account</a></li><li><a href="/chat#signup">Create an account</a></li><li><a href="/chat#login">Log in</a></li></ul></div>
+      </div>
+      <div class="footer__legal"><span>&copy; 2026 NexaAI</span></div>
+    </div>
+  </div>
+</footer>
+
+<script type="module" src="/assets/system.js"></script>
+<script type="module" src="/assets/motion/motion.js"></script>
+<script type="module" src="/assets/layout/layout.js"></script>
+<script>
+  // The window in the hero grows into the chat app, but only while it can be seen
+  addEventListener("pageswap", (e) => {
+    const win = document.querySelector(".hero .nx-win");
+    if (e.viewTransition && win.getBoundingClientRect().bottom < 120) win.style.viewTransitionName = "none";
+  });
+  // Links within the page glide there; moving by keyboard stays instant
+  document.addEventListener("click", (e) => {
+    if (!e.target.closest('a[href^="#"]') || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    const root = document.documentElement;
+    root.style.scrollBehavior = "smooth";
+    setTimeout(() => { root.style.scrollBehavior = ""; }, 1200);
+  });
+  addEventListener("pageshow", () => { document.querySelector(".hero .nx-win").style.viewTransitionName = ""; });
+</script>
+</body>
 </html>

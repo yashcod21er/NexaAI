@@ -1,10 +1,6 @@
 import OpenAI from "openai";
 import "../config/env.js";
-import { createRequire } from "module";
-import mammoth from "mammoth";
-
-const require = createRequire(import.meta.url);
-const { PDFParse } = require("pdf-parse");
+import { documentText } from "./documents.js";
 
 // Created on first use so a missing API key fails the request, not server startup
 let client = null;
@@ -12,62 +8,8 @@ export const getClient = () =>
     (client ??= new OpenAI({
         apiKey: process.env.GEMINI_API_KEY,
         baseURL: "https://generativelanguage.googleapis.com/v1beta/openai/",
+        maxRetries: 0, // A failed model is followed by the next one in the list, not by a retry
     }));
-
-// Helper to extract text from PDFs, Word documents, or code/text attachments
-const extractDocumentText = async (att) => {
-    // 1. If textContent is already populated with actual content
-    if (att.textContent && !att.textContent.startsWith("[Attached Document:")) {
-        return att.textContent;
-    }
-
-    if (!att.dataUrl) {
-        return att.textContent || `[File: ${att.name}]`;
-    }
-
-    const base64Data = att.dataUrl.replace(/^data:.*?;base64,/, "");
-    const buffer = Buffer.from(base64Data, "base64");
-    const nameLower = (att.name || "").toLowerCase();
-
-    // 2. PDF Documents (Resumes, Papers, Reports)
-    if (nameLower.endsWith(".pdf") || att.type === "application/pdf") {
-        try {
-            const parser = new PDFParse({ data: buffer });
-            const result = await parser.getText();
-            const text = result?.text?.trim();
-            if (text && text.length > 0) {
-                console.log(`📄 Successfully parsed PDF (${att.name}): ${text.length} characters`);
-                return text;
-            }
-        } catch (err) {
-            console.warn(`PDF parse error for ${att.name}:`, err.message);
-        }
-    }
-
-    // 3. Word Documents (.docx)
-    if (nameLower.endsWith(".docx")) {
-        try {
-            const result = await mammoth.extractRawText({ buffer });
-            const text = result?.value?.trim();
-            if (text && text.length > 0) {
-                console.log(`📄 Successfully parsed DOCX (${att.name}): ${text.length} characters`);
-                return text;
-            }
-        } catch (err) {
-            console.warn(`DOCX parse error for ${att.name}:`, err.message);
-        }
-    }
-
-    // 4. Fallback text decoding if utf8
-    try {
-        const textSample = buffer.toString("utf8");
-        if (/^[\x20-\x7E\s\u00A0-\uFFFF]+$/.test(textSample.slice(0, 500))) {
-            return textSample;
-        }
-    } catch {}
-
-    return att.textContent || `[Document: ${att.name}]`;
-};
 
 // Helper to format messages for the OpenAI / Gemini API with full attachment & multimodal vision support
 const formatMessages = async (messages = []) => {
@@ -87,7 +29,7 @@ const formatMessages = async (messages = []) => {
             const docTexts = [];
 
             for (const doc of docFiles) {
-                const extracted = await extractDocumentText(doc);
+                const extracted = await documentText(doc);
                 if (extracted) {
                     docTexts.push(`[Attached Document: ${doc.name}]\n\`\`\`\n${extracted}\n\`\`\``);
                 }
@@ -150,8 +92,40 @@ export const resolveModelOrder = (model) => {
     return [...new Set([...preferred, ...FAST_MODELS])];
 };
 
+const BASE_PROMPT =
+    "You are NexaAI, a helpful AI assistant. Answer clearly and directly, in the language the user writes in. " +
+    "When the user attaches a file, base your answer on what it actually says. If you are not sure about something, say so.";
+
+const CODE_PROMPT =
+    "The user has turned on Code mode. Lead with complete, runnable code in fenced blocks labelled with the language. " +
+    "Keep the explanation short, and point out anything the user must install, configure or check.";
+
+const systemMessageFor = ({ code } = {}) => ({
+    role: "system",
+    content: code ? `${BASE_PROMPT}\n\n${CODE_PROMPT}` : BASE_PROMPT,
+});
+
+// Request settings for the modes chosen in the message box
+const requestOptionsFor = ({ reason } = {}) => (reason ? { reasoning_effort: "high" } : {});
+
+// How long a model may take to start its reply before the next one is tried. The SDK's own
+// limit is 10 minutes, which leaves the visitor in front of an empty chat.
+const startLimitFor = ({ reason } = {}) => (reason ? 60_000 : 8_000);
+
+// What the visitor is told when generation fails. Provider errors name keys, quotas and
+// internal settings, so they are logged but never sent to the browser.
+export const publicErrorMessage = (error) => {
+    const message = error?.message || "";
+    if (error?.status === 401 || error?.status === 403 || /credentials|api key/i.test(message)) {
+        return "The AI service is not set up correctly yet. Please try again later.";
+    }
+    if (error?.status === 429) return "The AI service has reached its usage limit. Please try again in a few minutes.";
+    if (error?.status === 503) return "The AI service is very busy right now. Please try again in a moment.";
+    return "The reply could not be finished. Please try again.";
+};
+
 // Helper to create non-streaming completion with automatic fallback
-const createCompletionWithFallback = async (messages, requestedModel) => {
+const createCompletionWithFallback = async (messages, requestedModel, modes) => {
     let lastError = null;
 
     for (const model of resolveModelOrder(requestedModel)) {
@@ -159,7 +133,8 @@ const createCompletionWithFallback = async (messages, requestedModel) => {
             const completion = await getClient().chat.completions.create({
                 model,
                 messages,
-            });
+                ...requestOptionsFor(modes),
+            }, { timeout: 60_000 });
             return completion.choices[0]?.message?.content || "";
         } catch (err) {
             lastError = err;
@@ -170,15 +145,12 @@ const createCompletionWithFallback = async (messages, requestedModel) => {
 };
 
 // Streaming Response Generator (Character-by-character / Token-by-token)
-export const getOpenAIStreamResponse = async (messages, { model: requestedModel, signal } = {}) => {
+export const getOpenAIStreamResponse = async (
+    messages,
+    { model: requestedModel, signal, modes, startLimit = startLimitFor(modes) } = {}
+) => {
     const formatted = await formatMessages(messages);
-    const systemMessage = {
-        role: "system",
-        content:
-            "You are NexaAI, an advanced, highly knowledgeable, and friendly AI assistant. When a user provides a resume or document, provide thorough, constructive, insightful analysis with actionable tips, ATS guidance, and formatting advice.",
-    };
-
-    const conversation = [systemMessage, ...formatted];
+    const conversation = [systemMessageFor(modes), ...formatted];
     let lastError = null;
 
     for (const model of resolveModelOrder(requestedModel)) {
@@ -187,7 +159,8 @@ export const getOpenAIStreamResponse = async (messages, { model: requestedModel,
                 model,
                 messages: conversation,
                 stream: true,
-            }, { signal });
+                ...requestOptionsFor(modes),
+            }, { signal, timeout: startLimit });
             return stream;
         } catch (err) {
             if (signal?.aborted) throw err;
@@ -218,25 +191,24 @@ export const getOpenAIResponse = async (messages) => {
 };
 
 // Non-streaming NexaAI response (with custom persona / instructions)
-export const getNexaaiResponse = async (messages, { model: requestedModel } = {}) => {
+export const getNexaaiResponse = async (messages, { model: requestedModel, modes } = {}) => {
     try {
         const formatted = await formatMessages(messages);
         if (formatted.length === 0) {
             return { content: "No message provided." };
         }
 
-        const systemMessage = {
-            role: "system",
-            content:
-                "You are NexaAI, an advanced, highly knowledgeable, and friendly AI assistant. Give fast, clear, elegant, and helpful answers.",
-        };
-
-        const reply = await createCompletionWithFallback([systemMessage, ...formatted], requestedModel);
+        const reply = await createCompletionWithFallback(
+            [systemMessageFor(modes), ...formatted],
+            requestedModel,
+            modes
+        );
         return { content: reply || "No response received from NexaAI." };
     } catch (error) {
         console.error("NexaAI Service Error:", error.message);
         return {
-            content: `Error generating NexaAI response: ${error.message}`,
+            content: publicErrorMessage(error),
+            failed: true,
         };
     }
 };

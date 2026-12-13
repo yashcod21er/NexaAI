@@ -7,7 +7,9 @@ NexaAI is an independent project. It is not affiliated with OpenAI or Google.
 ## Features
 
 - **Streaming chat** over server-sent events, with Markdown, tables (GFM) and code blocks.
-- **Accounts** with email and password (bcrypt hashes, 30-day JWT sessions), plus a guest mode. Guest conversations are not saved to an account.
+- **Accounts** with email and password, plus a guest mode. Guest conversations are not saved to an account.
+- **Account security**: see [Security](#security).
+- **Reason and Code modes**, stopping a reply, writing a reply again, and a light and a dark theme.
 - **Attachments**: images are sent to the model; text is extracted from PDF (`pdf-parse`) and text or code files. The API can also extract DOCX text (`mammoth`).
 - **Model fallback**: if one Gemini model fails, the backend tries the next model in its list.
 - **Runs without a database**: if MongoDB is not configured or unreachable, data is kept in memory.
@@ -20,8 +22,16 @@ NexaAI is an independent project. It is not affiliated with OpenAI or Google.
 
 ## Tech stack
 
-- **Frontend**: React 19, Vite 8, Framer Motion, Lucide icons, `react-markdown` + `remark-gfm`, plain CSS
-- **Backend**: Node.js (ES modules), Express 5, Mongoose 9, `openai` SDK against Gemini's OpenAI-compatible endpoint, `@google/genai`, `bcryptjs`, `jsonwebtoken`
+- **Frontend**: React 19, Vite 8, Lucide icons, `react-markdown` + `remark-gfm`, plain CSS. The website at `/` is static HTML; the app is at `/chat`. Pages change with the browser's View Transitions, where it supports them.
+- **Backend**: Node.js (ES modules), Express 5, Mongoose 9, `openai` SDK against Gemini's OpenAI-compatible endpoint, `@google/genai`, `bcryptjs`, `jsonwebtoken`, `helmet`, `express-rate-limit`
+
+## Security
+
+- Passwords need at least 8 characters and can't be a common one, a simple sequence, or the user's name or email. They are stored as bcrypt hashes.
+- After 5 wrong passwords for one email within 15 minutes, more attempts are refused for a while. Attempts are also limited per IP address.
+- In Settings, users can change their password, log out every other device, and delete their account with all its chats. Changing the password also logs out every other device.
+- Sessions last 30 days and end at once when the account is deleted or logged out elsewhere.
+- Responses carry security headers, including a Content Security Policy that allows only the site's own scripts. The server reads the built pages when it starts, so restart it after each frontend build.
 
 ## Getting started
 
@@ -116,12 +126,13 @@ Backend/
   models/      Mongoose schemas (User, Thread)
   routes/      REST endpoints (auth, chats)
   services/    Gemini calls and document text extraction
-  utils/       auth middleware and helpers
+  utils/       auth middleware, password rules, security headers and helpers
   server.js    Express entry point
 Frontend/
-  public/      static assets
+  public/      static assets, including the website's design kit in public/assets
   src/         React components, API client and styles
-  index.html   HTML entry point
+  index.html   the website (/)
+  chat.html    the chat app (/chat)
 render.yaml    Render Blueprint
 ```
 

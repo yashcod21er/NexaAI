@@ -19,6 +19,8 @@ const readUri = (name) => {
   return /^mongodb(\+srv)?:\/\//.test(value) ? value : null;
 };
 
+export const isDbConfigured = () => Boolean(readUri("MONGODB_URI") || readUri("MONGODB_FALLBACK_URI"));
+
 const connectDB = async () => {
   if (isConnecting || mongoose.connection.readyState === 1) return mongoose.connection;
 

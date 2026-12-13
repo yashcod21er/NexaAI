@@ -8,7 +8,8 @@ import { GoogleGenAI } from "@google/genai";
 import chatRoutes from "./routes/chats.js";
 import authRoutes from "./routes/auth.js";
 import { requireAuth } from "./utils/authMiddleware.js";
-import { getClient } from "./services/openaiService.js";
+import { securityHeaders } from "./utils/securityHeaders.js";
+import { getClient, publicErrorMessage } from "./services/openaiService.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const frontendDistPath = path.resolve(__dirname, "../Frontend/dist");
@@ -30,6 +31,12 @@ const limiter = (windowMs, limit, error, options = {}) =>
     ...options,
   });
 
+// Only wrong attempts count towards a limit, not successes or our own failures
+const onlyFailedAttempts = {
+  skipSuccessfulRequests: true,
+  requestWasSuccessful: (req, res) => res.statusCode < 400 || res.statusCode >= 500,
+};
+
 const status = () => ({
   status: "online",
   message: "NexaAI Backend is running with Gemini API!",
@@ -45,12 +52,13 @@ const invalidChatInput = ({ messages, message, model }) => {
 };
 
 // The limits are parameters so that tests can exercise and relax them
-const createApp = ({ authLimit = 10, aiLimit = 20, threadLimit = 300 } = {}) => {
+const createApp = ({ authLimit = 10, accountLimit = 5, aiLimit = 20, threadLimit = 300 } = {}) => {
   const app = express();
 
   app.set("trust proxy", trustProxyHops());
 
   // Middleware
+  app.use(securityHeaders(frontendDistPath));
   const origins = corsOrigins();
   app.use(origins.length > 0 ? cors({ origin: origins }) : cors());
 
@@ -59,9 +67,8 @@ const createApp = ({ authLimit = 10, aiLimit = 20, threadLimit = 300 } = {}) => 
   const tooManyRequests = "Too many requests. Please slow down and try again shortly.";
   const aiLimiter = limiter(MINUTE, aiLimit, tooManyRequests);
   app.use(
-    "/api/auth/login",
-    // Only failed logins count towards the limit
-    limiter(15 * MINUTE, authLimit, tooManyAttempts, { skipSuccessfulRequests: true })
+    ["/api/auth/login", "/api/auth/password", "/api/auth/delete-account"],
+    limiter(15 * MINUTE, authLimit, tooManyAttempts, onlyFailedAttempts)
   );
   app.use("/api/auth/register", limiter(15 * MINUTE, authLimit, tooManyAttempts));
   app.use("/api/chats/chat", aiLimiter);
@@ -71,7 +78,27 @@ const createApp = ({ authLimit = 10, aiLimit = 20, threadLimit = 300 } = {}) => 
 
   // Chat accepts attachments: the frontend allows 25 MB per file, ~34 MB once base64-encoded
   app.use("/api/chats/chat", express.json({ limit: "50mb" }));
-  app.use("/api/auth", express.json({ limit: "100kb" }));
+  // Both formats are read here, or the limit below would not see the email of a form-encoded login
+  app.use("/api/auth", express.json({ limit: "100kb" }), express.urlencoded({ extended: false, limit: "100kb" }));
+  // Wrong passwords per email address, from any number of IPs. It treats unknown addresses
+  // the same, so being locked out says nothing about whether an account exists.
+  app.post(
+    "/api/auth/login",
+    limiter(15 * MINUTE, accountLimit, "Too many wrong passwords for this email. Please try again in 15 minutes.", {
+      ...onlyFailedAttempts,
+      keyGenerator: (req) => (typeof req.body?.email === "string" ? req.body.email.trim().toLowerCase() : ""),
+    })
+  );
+  // The same for guesses made with a stolen session
+  app.post(
+    ["/api/auth/password", "/api/auth/delete-account"],
+    requireAuth,
+    limiter(15 * MINUTE, accountLimit, "Too many wrong passwords. Please try again in 15 minutes.", {
+      skipSuccessfulRequests: true,
+      requestWasSuccessful: (req, res) => res.statusCode !== 403,
+      keyGenerator: (req) => req.userId,
+    })
+  );
   app.use(express.json({ limit: "10mb" }));
   app.use(express.urlencoded({ extended: true, limit: "1mb" }));
 
@@ -106,7 +133,7 @@ const createApp = ({ authLimit = 10, aiLimit = 20, threadLimit = 300 } = {}) => 
       console.error("OpenAI Chat API error:", error);
       res.status(500).json({
         success: false,
-        error: error.message || "Failed to generate response",
+        error: publicErrorMessage(error),
       });
     }
   });
@@ -154,7 +181,7 @@ const createApp = ({ authLimit = 10, aiLimit = 20, threadLimit = 300 } = {}) => 
       if (controller.signal.aborted) return;
       console.error("OpenAI Stream API error:", error);
       if (!res.headersSent) {
-        res.status(500).json({ success: false, error: error.message });
+        res.status(500).json({ success: false, error: publicErrorMessage(error) });
       } else {
         res.write("data: [DONE]\n\n");
         res.end();
@@ -184,7 +211,7 @@ const createApp = ({ authLimit = 10, aiLimit = 20, threadLimit = 300 } = {}) => 
       console.error("GoogleGenAI API error:", error);
       res.status(500).json({
         success: false,
-        error: error.message || "Failed to generate response",
+        error: publicErrorMessage(error),
       });
     }
   });
@@ -194,10 +221,10 @@ const createApp = ({ authLimit = 10, aiLimit = 20, threadLimit = 300 } = {}) => 
     res.status(404).json({ success: false, error: "API route not found" });
   });
 
-  // Serve static frontend build if present
-  app.use(express.static(frontendDistPath));
+  // Serve static frontend build if present: "/" is the website, "/chat" the app
+  app.use(express.static(frontendDistPath, { extensions: ["html"] }));
 
-  // Root handler: the SPA if built, otherwise a status document
+  // Root handler: the website if built, otherwise a status document
   app.get("/", (req, res) => {
     res.sendFile(path.join(frontendDistPath, "index.html"), (err) => {
       if (err && !res.headersSent) {
@@ -206,9 +233,11 @@ const createApp = ({ authLimit = 10, aiLimit = 20, threadLimit = 300 } = {}) => 
     });
   });
 
-  // Client-side SPA routing fallback
+  // Missing files are 404s; any other unknown address opens the website
   app.get("/{*splat}", (req, res, next) => {
-    res.sendFile(path.join(frontendDistPath, "index.html"), (err) => {
+    if (path.extname(req.path)) return next();
+    const page = req.path.startsWith("/chat/") ? "chat.html" : "index.html";
+    res.sendFile(path.join(frontendDistPath, page), (err) => {
       if (err && !res.headersSent) next();
     });
   });

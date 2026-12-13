@@ -27,9 +27,38 @@ export class ApiError extends Error {
 const TOKEN_KEY = "nexaai_auth_token";
 const USER_KEY = "nexaai_auth_user";
 
+// Where the browser blocks storage, or it is full, the session lasts until the page is closed
+const memory = new Map();
+const storage = {
+  get(key) {
+    if (memory.has(key)) return memory.get(key);
+    try {
+      return localStorage.getItem(key);
+    } catch {
+      return null;
+    }
+  },
+  set(key, value) {
+    try {
+      localStorage.setItem(key, value);
+      memory.delete(key);
+    } catch {
+      memory.set(key, value);
+    }
+  },
+  remove(key) {
+    memory.delete(key);
+    try {
+      localStorage.removeItem(key);
+    } catch {
+      // Storage is blocked: there is nothing in it
+    }
+  },
+};
+
 // Helper to get auth headers
 const getAuthHeaders = () => {
-  const token = localStorage.getItem(TOKEN_KEY);
+  const token = storage.get(TOKEN_KEY);
   const headers = { "Content-Type": "application/json" };
   if (token) {
     headers["Authorization"] = `Bearer ${token}`;
@@ -48,9 +77,9 @@ const readJson = async (res) => {
 
 // Drop the session the request was made with, unless the user has logged in again since
 const expireSession = (token) => {
-  if (!token || localStorage.getItem(TOKEN_KEY) !== token) return;
-  localStorage.removeItem(TOKEN_KEY);
-  localStorage.removeItem(USER_KEY);
+  if (!token || storage.get(TOKEN_KEY) !== token) return;
+  storage.remove(TOKEN_KEY);
+  storage.remove(USER_KEY);
   window.dispatchEvent(new Event(AUTH_EXPIRED_EVENT));
 };
 
@@ -76,7 +105,7 @@ const toApiError = async (res, token) => {
 
 // JSON request that throws ApiError for any non-2xx or non-JSON response
 const requestJson = async (path, options = {}) => {
-  const token = localStorage.getItem(TOKEN_KEY);
+  const token = storage.get(TOKEN_KEY);
   const res = await fetch(`${API_BASE}${path}`, { ...options, headers: getAuthHeaders() });
   if (!res.ok) throw await toApiError(res, token);
   const data = await readJson(res);
@@ -91,15 +120,25 @@ export const createThreadId = () => {
   return `thread_${Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("")}`;
 };
 
+// Calls `handler` with the stored user (or null) after another tab logged in or out
+export const onOtherTabSession = (handler) => {
+  // The user is stored and removed after the token, so both are up to date by then
+  const listen = (e) => {
+    if (e.key === USER_KEY || e.key === null) handler(api.getStoredUser());
+  };
+  window.addEventListener("storage", listen);
+  return () => window.removeEventListener("storage", listen);
+};
+
 export const api = {
   // Get stored authentication state
   getStoredToken() {
-    return localStorage.getItem(TOKEN_KEY);
+    return storage.get(TOKEN_KEY);
   },
 
   getStoredUser() {
     try {
-      const userStr = localStorage.getItem(USER_KEY);
+      const userStr = storage.get(USER_KEY);
       return userStr ? JSON.parse(userStr) : null;
     } catch {
       return null;
@@ -107,30 +146,32 @@ export const api = {
   },
 
   setAuthSession(token, user) {
-    if (token) localStorage.setItem(TOKEN_KEY, token);
-    if (user) localStorage.setItem(USER_KEY, JSON.stringify(user));
+    if (token) storage.set(TOKEN_KEY, token);
+    if (user) storage.set(USER_KEY, JSON.stringify(user));
   },
 
   clearAuthSession() {
-    localStorage.removeItem(TOKEN_KEY);
-    localStorage.removeItem(USER_KEY);
+    storage.remove(TOKEN_KEY);
+    storage.remove(USER_KEY);
   },
 
   // ==========================================
   // Authentication Endpoints
   // ==========================================
-  async register({ name, email, password }) {
+  async register({ name, email, password, signal }) {
     try {
       const res = await fetch(`${API_BASE}/api/auth/register`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ name, email, password }),
+        signal,
       });
-      const data = await res.json();
+      const data = await readJson(res);
       if (!res.ok) {
-        throw new Error(data.error || "Failed to create account");
+        throw new Error(data?.error || `Server returned status ${res.status}`);
       }
-      if (data.token && data.user) {
+      signal?.throwIfAborted();
+      if (data?.token && data.user) {
         this.setAuthSession(data.token, data.user);
       }
       return data;
@@ -140,18 +181,20 @@ export const api = {
     }
   },
 
-  async login({ email, password }) {
+  async login({ email, password, signal }) {
     try {
       const res = await fetch(`${API_BASE}/api/auth/login`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ email, password }),
+        signal,
       });
-      const data = await res.json();
+      const data = await readJson(res);
       if (!res.ok) {
-        throw new Error(data.error || "Invalid credentials");
+        throw new Error(data?.error || `Server returned status ${res.status}`);
       }
-      if (data.token && data.user) {
+      signal?.throwIfAborted();
+      if (data?.token && data.user) {
         this.setAuthSession(data.token, data.user);
       }
       return data;
@@ -177,7 +220,7 @@ export const api = {
       if (!res.ok) throw new ApiError(`Server returned status ${res.status}`, res.status);
       const data = await res.json();
       if (data.user && this.getStoredToken() === token) {
-        localStorage.setItem(USER_KEY, JSON.stringify(data.user));
+        storage.set(USER_KEY, JSON.stringify(data.user));
       }
       return data.user;
     } catch (err) {
@@ -189,6 +232,26 @@ export const api = {
 
   logout() {
     this.clearAuthSession();
+  },
+
+  // Both sign out every other device; this one continues with the new token
+  async changePassword({ currentPassword, newPassword }) {
+    await this.renewSession("/api/auth/password", { currentPassword, newPassword });
+  },
+
+  async logoutOtherDevices() {
+    await this.renewSession("/api/auth/logout-others", {});
+  },
+
+  async renewSession(path, body) {
+    const token = this.getStoredToken();
+    const data = await requestJson(path, { method: "POST", body: JSON.stringify(body) });
+    // Logged out while waiting: stay logged out
+    if (this.getStoredToken() === token) this.setAuthSession(data.token, data.user);
+  },
+
+  async deleteAccount(password) {
+    await requestJson("/api/auth/delete-account", { method: "POST", body: JSON.stringify({ password }) });
   },
 
   // ==========================================
@@ -209,11 +272,10 @@ export const api = {
   // Chat & Threads Endpoints
   // The backend identifies the caller from the Bearer token only.
   // ==========================================
-  async createThread(title = "New Conversation") {
-    return requestJson("/api/chats/new-thread", {
-      method: "POST",
-      body: JSON.stringify({ title }),
-    });
+  // Moves a guest chat into the account that is logged in now
+  async claimThread(id) {
+    await this.getThread(id); // Fails if the server does not have it: the next call would create it, empty
+    return requestJson("/api/chats", { method: "POST", body: JSON.stringify({ threadId: id }) });
   },
 
   async getThreads() {
@@ -240,8 +302,20 @@ export const api = {
   },
 
   // Real-time streaming via SSE with attachment support.
-  // Settles exactly once: onDone(data) on success or onError(err) on failure.
-  async sendMessageStream({ threadId, message, attachments = [], model, onChunk, onDone, onError }) {
+  // Settles exactly once: onDone(data) on success, onDone({ stopped: true }) when `signal`
+  // aborts, or onError(err) on failure.
+  async sendMessageStream({
+    threadId,
+    message,
+    attachments = [],
+    model,
+    modes = {},
+    regenerate = false,
+    signal,
+    onChunk,
+    onDone,
+    onError,
+  }) {
     let settled = false;
     const finish = (data) => {
       if (settled) return;
@@ -296,10 +370,14 @@ export const api = {
             message,
             attachments,
             model,
-            sender: "user",
+            reason: modes.reason === true,
+            code: modes.code === true,
+            regenerate,
           }),
+          signal,
         });
-      } catch {
+      } catch (err) {
+        if (signal?.aborted) throw err;
         throw new ApiError(
           import.meta.env.DEV
             ? `Could not reach the server. Make sure the backend is running at ${API_BASE}.`
@@ -329,7 +407,12 @@ export const api = {
       // Connection closed without a done/error event
       fail(new ApiError("The response was interrupted. Please try again."));
     } catch (err) {
-      fail(err);
+      if (signal?.aborted) {
+        finish({ stopped: true });
+        return;
+      }
+      // A dropped connection surfaces as a raw TypeError from the stream reader
+      fail(err instanceof ApiError ? err : new ApiError("The response was interrupted. Please try again."));
     }
   },
 };

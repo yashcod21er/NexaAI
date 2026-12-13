@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <title>NexaAI chat</title>
+    <meta name="description" content="Ask questions, attach files and write code with NexaAI. Chat as a guest or sign in to keep your chats." />
+    <meta name="theme-color" content="#e6eff5" />
+    <script>
+      // Set the theme before the first paint, so a dark page never flashes white
+      (() => {
+        let choice = "system";
+        try { choice = localStorage.getItem("nexaai_theme") || "system"; } catch { /* storage blocked */ }
+        const dark = choice === "dark" || (choice !== "light" && matchMedia("(prefers-color-scheme: dark)").matches);
+        document.documentElement.dataset.theme = dark ? "dark" : "light";
+      })();
+    </script>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=Geist:wght@400..600&family=Geist+Mono:wght@400..500&display=swap" rel="stylesheet" />
+    <!-- blocking: the page appears together with the app, so the change from the website has no blank frame -->
+    <script type="module" blocking="render" src="/src/main.jsx"></script>
+  </head>
+  <body>
+    <div id="root"></div>
+  </body>
+</html>
