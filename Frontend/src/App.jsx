@@ -349,6 +349,9 @@ export default function App() {
       modes,
       regenerate,
       signal: run.controller.signal,
+      onWait: (placeInLine) => {
+        if (isTracked()) updateReply(() => ({ placeInLine }));
+      },
       onChunk: (chunk) => {
         if (isTracked()) updateReply((reply) => ({ content: reply.content + chunk }));
       },

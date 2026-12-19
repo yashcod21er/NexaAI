@@ -312,6 +312,7 @@ export const api = {
     modes = {},
     regenerate = false,
     signal,
+    onWait,
     onChunk,
     onDone,
     onError,
@@ -351,6 +352,8 @@ export const api = {
       if (parsed.error) {
         fail(new ApiError(parsed.error));
       } else {
+        // The place in line while the AI is at its limit; 0 once it is our turn
+        if (Number.isInteger(parsed.waiting) && !settled) onWait?.(parsed.waiting);
         if (parsed.content && !settled) onChunk?.(parsed.content);
         if (parsed.done) finish(parsed);
       }

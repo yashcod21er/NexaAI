@@ -20,6 +20,7 @@ export const gemini = {
   requests: [], // full request bodies, in order
   failModels: new Set(),
   silentModels: new Set(), // never answer
+  refuse: null, // (model) => response or undefined, asked before anything else
   tokens: ["Hello", " there"],
   hang: false, // keep streams open after the tokens
   aborted: false, // set once a hanging stream is cancelled by the app
@@ -28,6 +29,7 @@ export const gemini = {
     this.requests = [];
     this.failModels = new Set();
     this.silentModels = new Set();
+    this.refuse = null;
     this.tokens = ["Hello", " there"];
     this.hang = false;
     this.aborted = false;
@@ -44,6 +46,8 @@ globalThis.fetch = async (input, init) => {
   const body = JSON.parse(init.body);
   gemini.requestedModels.push(body.model);
   gemini.requests.push(body);
+  const refusal = gemini.refuse?.(body.model);
+  if (refusal) return refusal;
   if (gemini.failModels.has(body.model)) {
     return Response.json({ error: { message: "unavailable" } }, { status: 400 });
   }

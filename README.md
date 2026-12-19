@@ -12,6 +12,7 @@ NexaAI is an independent project. It is not affiliated with OpenAI or Google.
 - **Reason and Code modes**, stopping a reply, writing a reply again, and a light and a dark theme.
 - **Attachments**: images are sent to the model; text is extracted from PDF (`pdf-parse`) and text or code files. The API can also extract DOCX text (`mammoth`).
 - **Model fallback**: if one Gemini model fails, the backend tries the next model in its list.
+- **Waiting line**: when every model has reached its limit per minute, messages wait in order (up to 3 minutes) and the chat shows the place in line.
 - **Runs without a database**: if MongoDB is not configured or unreachable, data is kept in memory.
 
 ### Limitations

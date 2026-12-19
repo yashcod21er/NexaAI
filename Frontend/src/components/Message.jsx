@@ -96,7 +96,13 @@ function Message({ message, onRegenerate }) {
       )}
 
       {message.isStreaming && !text && (
-        <p className="msg__waiting">{message.isReasoning ? "Thinking it through" : "Writing a reply"}</p>
+        <p className="msg__waiting">
+          {message.placeInLine > 0
+            ? `You’re number ${message.placeInLine} in line. Many people are chatting right now`
+            : message.isReasoning
+              ? "Thinking it through"
+              : "Writing a reply"}
+        </p>
       )}
 
       {message.notice && (

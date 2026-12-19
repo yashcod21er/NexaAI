@@ -1,6 +1,25 @@
 import OpenAI from "openai";
 import "../config/env.js";
+import { createQueue } from "./aiQueue.js";
 import { documentText } from "./documents.js";
+
+const queue = createQueue();
+
+// Gemini puts its errors in a list, where the SDK does not find the details: which limit was
+// reached, and when to come back
+const fetchUnwrapped = async (url, init) => {
+    const res = await globalThis.fetch(url, init);
+    if (res.ok) return res;
+    const text = await res.text();
+    let body = text;
+    try {
+        const parsed = JSON.parse(text);
+        if (Array.isArray(parsed) && parsed[0]?.error) body = JSON.stringify(parsed[0]);
+    } catch {
+        // Not JSON: passed on as it is
+    }
+    return new Response(body, { status: res.status, statusText: res.statusText, headers: res.headers });
+};
 
 // Created on first use so a missing API key fails the request, not server startup
 let client = null;
@@ -9,6 +28,7 @@ export const getClient = () =>
         apiKey: process.env.GEMINI_API_KEY,
         baseURL: "https://generativelanguage.googleapis.com/v1beta/openai/",
         maxRetries: 0, // A failed model is followed by the next one in the list, not by a retry
+        fetch: fetchUnwrapped,
     }));
 
 // Helper to format messages for the OpenAI / Gemini API with full attachment & multimodal vision support
@@ -126,50 +146,36 @@ export const publicErrorMessage = (error) => {
 
 // Helper to create non-streaming completion with automatic fallback
 const createCompletionWithFallback = async (messages, requestedModel, modes) => {
-    let lastError = null;
-
-    for (const model of resolveModelOrder(requestedModel)) {
-        try {
-            const completion = await getClient().chat.completions.create({
-                model,
-                messages,
-                ...requestOptionsFor(modes),
-            }, { timeout: 60_000 });
-            return completion.choices[0]?.message?.content || "";
-        } catch (err) {
-            lastError = err;
-            console.warn(`Model ${model} failed (${err.message}), trying fallback...`);
-        }
-    }
-    throw lastError;
+    const completion = await queue.run(resolveModelOrder(requestedModel), (model) =>
+        getClient().chat.completions.create({
+            model,
+            messages,
+            ...requestOptionsFor(modes),
+        }, { timeout: 60_000 })
+    );
+    return completion.choices[0]?.message?.content || "";
 };
 
-// Streaming Response Generator (Character-by-character / Token-by-token)
+// Streaming Response Generator (Character-by-character / Token-by-token).
+// onWait is told the place in line while every model is at its limit, and 0 once one answers.
 export const getOpenAIStreamResponse = async (
     messages,
-    { model: requestedModel, signal, modes, startLimit = startLimitFor(modes) } = {}
+    { model: requestedModel, signal, modes, onWait, startLimit = startLimitFor(modes) } = {}
 ) => {
     const formatted = await formatMessages(messages);
     const conversation = [systemMessageFor(modes), ...formatted];
-    let lastError = null;
 
-    for (const model of resolveModelOrder(requestedModel)) {
-        try {
-            const stream = await getClient().chat.completions.create({
+    return queue.run(
+        resolveModelOrder(requestedModel),
+        (model) =>
+            getClient().chat.completions.create({
                 model,
                 messages: conversation,
                 stream: true,
                 ...requestOptionsFor(modes),
-            }, { signal, timeout: startLimit });
-            return stream;
-        } catch (err) {
-            if (signal?.aborted) throw err;
-            lastError = err;
-            console.warn(`Model ${model} stream failed (${err.message}), trying fallback...`);
-        }
-    }
-
-    throw lastError || new Error("Failed to initialize AI stream");
+            }, { signal, timeout: startLimit }),
+        { signal, onWait }
+    );
 };
 
 // Non-streaming Gemini response via OpenAI SDK

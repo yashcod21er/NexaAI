@@ -428,6 +428,9 @@ router.post("/chat/stream", async (req, res) => {
             model: chat.model,
             modes: chat.modes,
             signal: controller.signal,
+            onWait: (place) => {
+                if (!controller.signal.aborted) res.write(`data: ${JSON.stringify({ waiting: place })}\n\n`);
+            },
         });
 
         for await (const chunk of stream) {

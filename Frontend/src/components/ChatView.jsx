@@ -157,7 +157,9 @@ export default function ChatView({
 
   // For screen readers, which do not see the reply being written
   const replyStatus = isReplying
-    ? "Writing a reply"
+    ? last?.placeInLine > 0
+      ? "Waiting in line for a reply" // Without the number, or every step forward is read out
+      : "Writing a reply"
     : last?.isStreaming === false && !last.isError // Written in this visit, not loaded
       ? last.notice || "The reply is ready."
       : "";
