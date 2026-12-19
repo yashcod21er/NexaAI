@@ -74,7 +74,16 @@ globalThis.fetch = async (input, init) => {
 };
 
 // Starts the app on a free port and returns a small JSON client for it
-export const startApp = async (limits = { authLimit: 1000, accountLimit: 1000, aiLimit: 1000, threadLimit: 1000 }) => {
+const RELAXED = {
+  authLimit: 1000,
+  accountLimit: 1000,
+  registerLimit: 1000,
+  chatLimit: 1000,
+  aiLimit: 1000,
+  threadLimit: 1000,
+};
+
+export const startApp = async (limits = RELAXED) => {
   const { default: createApp } = await import("../app.js");
   const server = await new Promise((resolve) => {
     const s = createApp(limits).listen(0, "127.0.0.1", () => resolve(s));

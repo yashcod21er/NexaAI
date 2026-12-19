@@ -51,8 +51,16 @@ const invalidChatInput = ({ messages, message, model }) => {
   return null;
 };
 
-// The limits are parameters so that tests can exercise and relax them
-const createApp = ({ authLimit = 10, accountLimit = 5, aiLimit = 20, threadLimit = 300 } = {}) => {
+// The limits are parameters so that tests can exercise and relax them.
+// Sign-ups and chat messages have room for a class or an office behind one shared IP address.
+const createApp = ({
+  authLimit = 10,
+  accountLimit = 5,
+  registerLimit = 100,
+  chatLimit = 200,
+  aiLimit = 20,
+  threadLimit = 300,
+} = {}) => {
   const app = express();
 
   app.set("trust proxy", trustProxyHops());
@@ -65,16 +73,15 @@ const createApp = ({ authLimit = 10, accountLimit = 5, aiLimit = 20, threadLimit
   // Rate limits, per client IP. They run before body parsing so rejected requests stay cheap.
   const tooManyAttempts = "Too many attempts. Please try again in a few minutes.";
   const tooManyRequests = "Too many requests. Please slow down and try again shortly.";
-  const aiLimiter = limiter(MINUTE, aiLimit, tooManyRequests);
   app.use(
     ["/api/auth/login", "/api/auth/password", "/api/auth/delete-account"],
     limiter(15 * MINUTE, authLimit, tooManyAttempts, onlyFailedAttempts)
   );
-  app.use("/api/auth/register", limiter(15 * MINUTE, authLimit, tooManyAttempts));
-  app.use("/api/chats/chat", aiLimiter);
+  app.use("/api/auth/register", limiter(15 * MINUTE, registerLimit, tooManyAttempts));
+  app.use("/api/chats/chat", limiter(MINUTE, chatLimit, tooManyRequests));
   app.use("/api/chats", limiter(MINUTE, threadLimit, tooManyRequests));
   // The raw AI endpoints also authenticate before the body is read
-  app.post(["/api/chat", "/api/chat/stream", "/api/gemini"], aiLimiter, requireAuth);
+  app.post(["/api/chat", "/api/chat/stream", "/api/gemini"], limiter(MINUTE, aiLimit, tooManyRequests), requireAuth);
 
   // Chat accepts attachments: the frontend allows 25 MB per file, ~34 MB once base64-encoded
   app.use("/api/chats/chat", express.json({ limit: "50mb" }));

@@ -80,7 +80,7 @@ describe("app", () => {
 
 describe("rate limits", () => {
   it("limit failed logins, registrations and AI calls", async () => {
-    const app = await startApp({ authLimit: 2, aiLimit: 2, threadLimit: 1000 });
+    const app = await startApp({ authLimit: 2, registerLimit: 2, chatLimit: 2, threadLimit: 1000 });
     try {
       const statuses = async (path, body) => {
         const out = [];
@@ -97,6 +97,26 @@ describe("rate limits", () => {
       );
       // Other routes are unaffected
       assert.equal((await app.request("GET", "/api/health")).status, 200);
+    } finally {
+      await app.close();
+    }
+  });
+
+  it("let 100 people behind one IP address sign up and chat, but not guess passwords", async () => {
+    const app = await startApp({ accountLimit: 1000 }); // The limit per email is tested elsewhere
+    try {
+      // Sends one request more than the limit; only that one may be refused
+      const refusedAfter = async (limit, path, body) => {
+        for (let i = 0; i < limit; i++) {
+          assert.notEqual((await app.request("POST", path, { body })).status, 429, `${path} refused request ${i + 1}`);
+        }
+        assert.equal((await app.request("POST", path, { body })).status, 429);
+      };
+      // Invalid bodies count as well and need no password hashing or AI reply
+      await refusedAfter(100, "/api/auth/register", {});
+      await refusedAfter(200, "/api/chats/chat/stream", {});
+      await refusedAfter(20, "/api/chat", {});
+      await refusedAfter(10, "/api/auth/login", {});
     } finally {
       await app.close();
     }
